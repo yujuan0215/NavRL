@@ -93,7 +93,11 @@ class RenderCallback:
     def __call__(self, env, *args):
         if self.i % self.interval == 0:
             frame = env.render(mode="rgb_array")
-            self.frames.append(frame)
+            # Headless Isaac Sim can return an empty annotator buffer before a
+            # valid viewport frame is available. Keep the rollout running and
+            # record only actual HWC images.
+            if isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[0] > 0 and frame.shape[1] > 0 and frame.shape[2] >= 3:
+                self.frames.append(frame[:, :, :3])
             self.t.update(self.interval)
         self.i += 1
         return self.i

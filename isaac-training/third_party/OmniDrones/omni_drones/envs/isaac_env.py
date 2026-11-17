@@ -32,6 +32,7 @@ import carb
 import numpy as np
 from omni.isaac.cloner import GridCloner
 from omni.isaac.core.simulation_context import SimulationContext
+from isaacsim.core.simulation_manager import SimulationManager
 from omni.isaac.core.utils import prims as prim_utils, stage as stage_utils
 from omni.isaac.core.utils.extensions import enable_extension
 from omni.isaac.core.utils.viewports import set_camera_view
@@ -43,7 +44,7 @@ from torchrl.envs import EnvBase
 from omni_drones.robots.robot import RobotBase
 from omni_drones.utils.torchrl import AgentSpec
 
-from omni.isaac.debug_draw import _debug_draw
+from isaacsim.util.debug_draw import _debug_draw
 
 class DebugDraw:
     def __init__(self):
@@ -249,7 +250,9 @@ class IsaacEnv(EnvBase):
         env_ids = env_mask.nonzero().squeeze(-1)
         self._reset_idx(env_ids)
         # self.sim.step(render=False)
-        self.sim._physics_sim_view.flush()
+        physics_sim_view = SimulationManager.get_physics_sim_view()
+        if physics_sim_view is not None:
+            physics_sim_view.flush()
         self.progress_buf[env_ids] = 0.
         tensordict = TensorDict({}, self.batch_size, device=self.device)
         tensordict.update(self._compute_state_and_obs())
@@ -372,6 +375,11 @@ class IsaacEnv(EnvBase):
             rgb_data = self._rgb_annotator.get_data()
             # convert to numpy array
             rgb_data = np.frombuffer(rgb_data, dtype=np.uint8).reshape(*rgb_data.shape)
+            # In headless mode the viewport annotator may not have produced a
+            # frame yet. Let the render callback skip it instead of indexing
+            # an empty or malformed buffer as an HWC image.
+            if rgb_data.ndim != 3 or rgb_data.shape[0] == 0 or rgb_data.shape[1] == 0 or rgb_data.shape[2] < 3:
+                return None
             # return the rgb data
             return rgb_data[:, :, :3]
         else:

@@ -28,7 +28,7 @@ import torch
 import torch.distributions as D
 import yaml
 from functorch import vmap
-from tensordict.nn import make_functional
+from torch.func import functional_call
 from torchrl.data import BoundedTensorSpec, CompositeSpec, UnboundedContinuousTensorSpec
 from tensordict import TensorDict
 
@@ -134,7 +134,7 @@ class MultirotorBase(RobotBase):
         rotor_config = self.params["rotor_configuration"]
         self.rotors = RotorGroup(rotor_config, dt=self.dt).to(self.device)
 
-        rotor_params = make_functional(self.rotors)
+        rotor_params = {name: param.detach().clone() for name, param in self.rotors.named_parameters()}
         self.KF_0 = rotor_params["KF"].clone()
         self.KM_0 = rotor_params["KM"].clone()
         self.MAX_ROT_VEL = (
@@ -142,7 +142,10 @@ class MultirotorBase(RobotBase):
             .float()
             .to(self.device)
         )
-        self.rotor_params = rotor_params.expand(self.shape).clone()
+        self.rotor_params = {
+            name: param.expand(*self.shape, *param.shape).clone()
+            for name, param in rotor_params.items()
+        }
 
         self.tau_up = self.rotor_params["tau_up"]
         self.tau_down = self.rotor_params["tau_down"]
@@ -250,9 +253,7 @@ class MultirotorBase(RobotBase):
     def apply_action(self, actions: torch.Tensor) -> torch.Tensor:
         rotor_cmds = actions.expand(*self.shape, self.num_rotors)
         last_throttle = self.throttle.clone()
-        thrusts, moments = vmap(vmap(self.rotors, randomness="different"), randomness="same")(
-            rotor_cmds, self.rotor_params
-        )
+        thrusts, moments = functional_call(self.rotors, self.rotor_params, (rotor_cmds,))
 
         rotor_pos, rotor_rot = self.rotors_view.get_world_poses()
         torque_axis = quat_axis(rotor_rot.flatten(end_dim=-2), axis=2).unflatten(0, (*self.shape, self.num_rotors))

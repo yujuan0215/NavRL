@@ -3,6 +3,7 @@ import os
 import hydra
 import datetime
 import wandb
+from wandb.sdk.lib.runid import generate_id
 import torch
 from omegaconf import DictConfig, OmegaConf
 from omni.isaac.kit import SimulationApp
@@ -29,16 +30,16 @@ def main(cfg):
             project=cfg.wandb.project,
             name=f"{cfg.wandb.name}/{datetime.datetime.now().strftime('%m-%d_%H-%M')}",
             entity=cfg.wandb.entity,
-            config=cfg,
+            config=OmegaConf.to_container(cfg, resolve=True),
             mode=cfg.wandb.mode,
-            id=wandb.util.generate_id(),
+            id=generate_id(),
         )
     else:
         run = wandb.init(
             project=cfg.wandb.project,
             name=f"{cfg.wandb.name}/{datetime.datetime.now().strftime('%m-%d_%H-%M')}",
             entity=cfg.wandb.entity,
-            config=cfg,
+            config=OmegaConf.to_container(cfg, resolve=True),
             mode=cfg.wandb.mode,
             id=cfg.wandb.run_id,
             resume="must"

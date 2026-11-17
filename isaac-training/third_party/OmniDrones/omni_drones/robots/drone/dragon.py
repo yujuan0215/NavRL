@@ -26,7 +26,7 @@ import torch
 from dataclasses import dataclass, field, MISSING, fields, asdict
 
 from torchrl.data import BoundedTensorSpec, UnboundedContinuousTensorSpec, CompositeSpec
-from tensordict.nn import make_functional
+from torch.func import functional_call
 
 import omni.isaac.core.utils.prims as prim_utils
 import omni.physx.scripts.utils as script_utils
@@ -60,14 +60,20 @@ class RotorConfig:
 @dataclass
 class DragonCfg(RobotCfg):
     num_links: int = 4
-    articulation_props: ArticulationRootPropertiesCfg = ArticulationRootPropertiesCfg(
-        solver_velocity_iteration_count=16, enable_self_collisions=True)
+    articulation_props: ArticulationRootPropertiesCfg = field(
+        default_factory=lambda: ArticulationRootPropertiesCfg(
+            solver_velocity_iteration_count=16,
+            enable_self_collisions=True
+        )
+    )
     force_sensor: bool = False
-    rotor_cfg: RotorConfig = RotorConfig(
-        directions=torch.tensor([1, -1]),
-        force_constants=torch.ones(2) * 7.2e-6,
-        moment_constants=torch.ones(2) * 1.08e-7,
-        max_rotation_velocities=torch.ones(2) * 800
+    rotor_cfg: RotorConfig = field(
+        default_factory=lambda: RotorConfig(
+            directions=torch.tensor([1, -1]),
+            force_constants=torch.ones(2) * 7.2e-6,
+            moment_constants=torch.ones(2) * 1.08e-7,
+            max_rotation_velocities=torch.ones(2) * 800
+        )
     )
 
     def __post_init__(self):
@@ -138,8 +144,11 @@ class Dragon(MultirotorBase):
         self.gravity = self.body_masses.sum(-1, keepdim=True) * 9.81
 
         self.rotors = RotorGroup(asdict(self.cfg.rotor_cfg), self.dt).to(self.device)
-        rotor_params = make_functional(self.rotors)
-        self.rotor_params = rotor_params.expand(self.shape).clone()
+        rotor_params = {name: param.detach().clone() for name, param in self.rotors.named_parameters()}
+        self.rotor_params = {
+            name: param.expand(*self.shape, *param.shape).clone()
+            for name, param in rotor_params.items()
+        }
         self.throttle = self.rotor_params["throttle"]
         self.throttle_difference = torch.zeros_like(self.throttle)
         self.KF = self.rotor_params["KF"]
@@ -156,7 +165,7 @@ class Dragon(MultirotorBase):
         rotor_cmds = rotor_cmds.expand(*self.shape, self.cfg.rotor_cfg.num_rotors)
         rotor_pos, rotor_rot = self.rotors_view.get_world_poses()
         torque_axis = quat_axis(rotor_rot, axis=2)
-        thrusts, moments = self.rotors(rotor_cmds, params=self.rotor_params)
+        thrusts, moments = functional_call(self.rotors, self.rotor_params, (rotor_cmds,))
 
         self.thrusts[..., 2] = thrusts
         self.torques[:] = (

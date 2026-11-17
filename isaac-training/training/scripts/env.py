@@ -1,22 +1,92 @@
 import torch
 import einops
 import numpy as np
+from collections.abc import Callable
 from tensordict.tensordict import TensorDict, TensorDictBase
 from torchrl.data import UnboundedContinuousTensorSpec, CompositeSpec, DiscreteTensorSpec
 from omni_drones.envs.isaac_env import IsaacEnv, AgentSpec
-import omni.isaac.orbit.sim as sim_utils
+import isaaclab.sim as sim_utils
 from omni_drones.robots.drone import MultirotorBase
-from omni.isaac.orbit.assets import AssetBaseCfg
-from omni.isaac.orbit.terrains import TerrainImporterCfg, TerrainImporter, TerrainGeneratorCfg, HfDiscreteObstaclesTerrainCfg
+from isaaclab.assets import AssetBaseCfg
+from isaaclab.terrains import TerrainImporterCfg, TerrainImporter, TerrainGeneratorCfg, HfDiscreteObstaclesTerrainCfg
+from isaaclab.terrains.height_field.utils import height_field_to_mesh
+from isaaclab.utils import configclass
 from omni_drones.utils.torch import euler_to_quaternion, quat_axis
-from omni.isaac.orbit.sensors import RayCaster, RayCasterCfg, patterns
+from isaaclab.sensors.ray_caster import RayCaster, RayCasterCfg, patterns
 from omni.isaac.core.utils.viewports import set_camera_view
 from utils import vec_to_new_frame, vec_to_world, construct_input
 import omni.isaac.core.utils.prims as prim_utils
-import omni.isaac.orbit.sim as sim_utils
-import omni.isaac.orbit.utils.math as math_utils
-from omni.isaac.orbit.assets import RigidObject, RigidObjectCfg
+import isaaclab.sim as sim_utils
+from isaaclab.assets import RigidObject, RigidObjectCfg
 import time
+
+@height_field_to_mesh
+def _navrl_discrete_obstacles_terrain(_difficulty, cfg):
+    """Isaac Lab port of NavRL's original weighted ``range`` obstacle mode."""
+    width_pixels = int(cfg.size[0] / cfg.horizontal_scale)
+    length_pixels = int(cfg.size[1] / cfg.horizontal_scale)
+    obs_width_min = int(cfg.obstacle_width_range[0] / cfg.horizontal_scale)
+    obs_width_max = int(cfg.obstacle_width_range[1] / cfg.horizontal_scale)
+    platform_width = int(cfg.platform_width / cfg.horizontal_scale)
+
+    obs_width_range = np.arange(obs_width_min, obs_width_max, 4)
+    obs_length_range = np.arange(obs_width_min, obs_width_max, 4)
+    obs_x_range = np.arange(0, width_pixels, 4)
+    obs_y_range = np.arange(0, length_pixels, 4)
+    hf_raw = np.zeros((width_pixels, length_pixels))
+    obstacles_history = []
+
+    def good_distance(x, y, width, length):
+        for xp, yp, _wp, _lp in obstacles_history:
+            dx = abs(xp - x) - width
+            dy = abs(yp - y) - length
+            if dx < 0 and dy < 0:
+                continue
+            distance = np.sqrt(dx**2 + dy**2)
+            if 2 <= distance <= 10:
+                return False
+        return True
+
+    for _ in range(cfg.num_obstacles):
+        band = np.random.choice(len(cfg.obstacle_height_probability), p=cfg.obstacle_height_probability)
+        height = np.random.uniform(
+            cfg.obstacle_height_range[band] / cfg.vertical_scale,
+            cfg.obstacle_height_range[band + 1] / cfg.vertical_scale,
+        )
+
+        attempts = 0
+        while True:
+            width = int(np.random.choice(obs_width_range))
+            length = int(np.random.choice(obs_length_range))
+            x_start = int(np.random.choice(obs_x_range))
+            y_start = int(np.random.choice(obs_y_range))
+            if x_start + width > width_pixels:
+                x_start = width_pixels - width
+            if y_start + length > length_pixels:
+                y_start = length_pixels - length
+            if not obstacles_history or good_distance(x_start, y_start, width, length) or attempts >= 100000:
+                break
+            attempts += 1
+
+        obstacles_history.append((x_start, y_start, width, length))
+        hf_raw[x_start : x_start + width, y_start : y_start + length] = height
+
+    x1 = (width_pixels - platform_width) // 2
+    x2 = (width_pixels + platform_width) // 2
+    y1 = (length_pixels - platform_width) // 2
+    y2 = (length_pixels + platform_width) // 2
+    hf_raw[x1:x2, y1:y2] = 0
+    return np.rint(hf_raw).astype(np.int16)
+
+
+@configclass
+class NavRLDiscreteObstaclesTerrainCfg(HfDiscreteObstaclesTerrainCfg):
+    """Original NavRL obstacle-height distribution with an Isaac Lab-compatible generator."""
+
+    function: Callable = _navrl_discrete_obstacles_terrain
+    obstacle_height_mode: str = "range"
+    obstacle_height_range: tuple[float, ...] = (1.0, 1.5, 2.0, 4.0, 6.0)
+    obstacle_height_probability: tuple[float, ...] = (0.1, 0.15, 0.20, 0.55)
 
 class NavigationEnv(IsaacEnv):
 
@@ -95,9 +165,8 @@ class NavigationEnv(IsaacEnv):
         light.spawn.func(light.prim_path, light.spawn, light.init_state.pos)
         sky_light.spawn.func(sky_light.prim_path, sky_light.spawn)
         
-        # Ground Plane
-        cfg_ground = sim_utils.GroundPlaneCfg(color=(0.1, 0.1, 0.1), size=(300., 300.))
-        cfg_ground.func("/World/defaultGroundPlane", cfg_ground, translation=(0, 0, 0.01))
+        # TerrainImporter below provides the ground mesh. The old extra ground USD
+        # relies on Nucleus assets, which are not mounted in the Isaac Sim container.
 
         self.map_range = [20.0, 20.0, 4.5]
 
@@ -118,15 +187,12 @@ class NavigationEnv(IsaacEnv):
                 use_cache=False,
                 color_scheme="height",
                 sub_terrains={
-                    "obstacles": HfDiscreteObstaclesTerrainCfg(
+                    "obstacles": NavRLDiscreteObstaclesTerrainCfg(
                         horizontal_scale=0.1,
                         vertical_scale=0.1,
                         border_width=0.0,
                         num_obstacles=self.cfg.env.num_obstacles,
-                        obstacle_height_mode="range",
                         obstacle_width_range=(0.4, 1.1),
-                        obstacle_height_range=[1.0, 1.5, 2.0, 4.0, 6.0],
-                        obstacle_height_probability=[0.1, 0.15, 0.20, 0.55],
                         platform_width=0.0,
                     ),
                 },
@@ -134,7 +200,7 @@ class NavigationEnv(IsaacEnv):
             visual_material = None,
             max_init_terrain_level=None,
             collision_group=-1,
-            debug_vis=True,
+            debug_vis=False,
         )
         terrain_importer = TerrainImporter(terrain_cfg)
 

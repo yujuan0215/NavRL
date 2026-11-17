@@ -40,14 +40,12 @@ import functools
 
 
 def require_sim_initialized(func):
-
+    """Isaac Sim 5.1 compatibility: initialization methods manage their own physics views."""
     @functools.wraps(func)
     def _func(*args, **kwargs):
-        if SimulationContext.instance()._physics_sim_view is None:
-            raise RuntimeError("SimulationContext not initialzed.")
         return func(*args, **kwargs)
-    
     return _func
+
 
 
 class ArticulationView(_ArticulationView):
@@ -74,56 +72,12 @@ class ArticulationView(_ArticulationView):
             scales,
             visibilities,
             reset_xform_properties,
-            enable_dof_force_sensors,
         )
     
     @require_sim_initialized
     def initialize(self, physics_sim_view: omni.physics.tensors.SimulationView = None) -> None:
-        """Create a physics simulation view if not passed and creates an articulation view using physX tensor api.
-
-        Args:
-            physics_sim_view (omni.physics.tensors.SimulationView, optional): current physics simulation view. Defaults to None.
-        """
-        if physics_sim_view is None:
-            physics_sim_view = omni.physics.tensors.create_simulation_view(self._backend)
-            physics_sim_view.set_subspace_roots("/")
-        carb.log_info("initializing view for {}".format(self._name))
-        # TODO: add a callback to set physics view to None once stop is called
-        self._physics_view = physics_sim_view.create_articulation_view(
-            self._regex_prim_paths.replace(".*", "*"), self._enable_dof_force_sensors
-        )
-        assert self._physics_view.is_homogeneous
-        self._physics_sim_view = physics_sim_view
-        if not self._is_initialized:
-            self._metadata = self._physics_view.shared_metatype
-            self._num_dof = self._physics_view.max_dofs
-            self._num_bodies = self._physics_view.max_links
-            self._num_shapes = self._physics_view.max_shapes
-            self._num_fixed_tendons = self._physics_view.max_fixed_tendons
-            self._body_names = self._metadata.link_names
-            self._body_indices = dict(zip(self._body_names, range(len(self._body_names))))
-            self._dof_names = self._metadata.dof_names
-            self._dof_indices = self._metadata.dof_indices
-            self._dof_types = self._metadata.dof_types
-            self._dof_paths = self._physics_view.dof_paths
-            self._prim_paths = self._physics_view.prim_paths
-            carb.log_info("Articulation Prim View Device: {}".format(self._device))
-            self._is_initialized = True
-            self._default_kps, self._default_kds = self.get_gains(clone=True)
-            default_actions = self.get_applied_actions(clone=True)
-            # TODO: implement effort part
-            if self.num_dof > 0:
-                if self._default_joints_state is None:
-                    self._default_joints_state = JointsState(positions=None, velocities=None, efforts=None)
-                if self._default_joints_state.positions is None:
-                    self._default_joints_state.positions = default_actions.joint_positions
-                if self._default_joints_state.velocities is None:
-                    self._default_joints_state.velocities = default_actions.joint_velocities
-                if self._default_joints_state.efforts is None:
-                    self._default_joints_state.efforts = self._backend_utils.create_zeros_tensor(
-                        shape=[self.count, self.num_dof], dtype="float32", device=self._device
-                    )
-        return
+        """Initialize using the Isaac Sim 5.1 Articulation implementation."""
+        return super().initialize(physics_sim_view)
     
     def get_gains(
         self,
@@ -226,14 +180,19 @@ class ArticulationView(_ArticulationView):
         if not omni.timeline.get_timeline_interface().is_stopped() and self._physics_view is not None:
             if self.num_dof == 0:
                 return None
-            self._physics_sim_view.enable_warnings(False)
-            joint_positions = self._physics_view.get_dof_position_targets()
-            if clone:
-                joint_positions = self._backend_utils.clone_tensor(joint_positions, device=self._device)
-            joint_velocities = self._physics_view.get_dof_velocity_targets()
-            if clone:
-                joint_velocities = self._backend_utils.clone_tensor(joint_velocities, device=self._device)
-            self._physics_sim_view.enable_warnings(True)
+            physics_sim_view = getattr(self, "_physics_sim_view", None)
+            if physics_sim_view is not None:
+                physics_sim_view.enable_warnings(False)
+            try:
+                joint_positions = self._physics_view.get_dof_position_targets()
+                if clone:
+                    joint_positions = self._backend_utils.clone_tensor(joint_positions, device=self._device)
+                joint_velocities = self._physics_view.get_dof_velocity_targets()
+                if clone:
+                    joint_velocities = self._backend_utils.clone_tensor(joint_velocities, device=self._device)
+            finally:
+                if physics_sim_view is not None:
+                    physics_sim_view.enable_warnings(True)
             # TODO: implement the effort part
             return ArticulationActions(
                 joint_positions=joint_positions,
@@ -246,18 +205,26 @@ class ArticulationView(_ArticulationView):
             return None
 
     def get_world_poses(
-        self, env_indices: Optional[torch.Tensor] = None, clone: bool = True
+        self,
+        env_indices: Optional[torch.Tensor] = None,
+        clone: bool = True,
+        usd: bool = True,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         indices = self._resolve_env_indices(env_indices)
         if self._physics_view is not None:
-            with disable_warnings(self._physics_sim_view):
+            physics_sim_view = getattr(self, "_physics_sim_view", None)
+            if physics_sim_view is not None:
+                with disable_warnings(physics_sim_view):
+                    poses = self._physics_view.get_root_transforms()[indices]
+            else:
                 poses = self._physics_view.get_root_transforms()[indices]
-                poses = torch.unflatten(poses, 0, self.shape)
+
+            poses = torch.unflatten(poses, 0, self.shape)
             if clone:
                 poses = poses.clone()
             return poses[..., :3], poses[..., [6, 3, 4, 5]]
         else:
-            pos, rot = super().get_world_poses(indices, clone)
+            pos, rot = super().get_world_poses(indices, clone, usd)
             return pos.unflatten(0, self.shape), rot.unflatten(0, self.shape)
 
     def set_world_poses(
@@ -266,7 +233,7 @@ class ArticulationView(_ArticulationView):
         orientations: Optional[torch.Tensor] = None,
         env_indices: Optional[torch.Tensor] = None,
     ) -> None:
-        with disable_warnings(self._physics_sim_view):
+        with disable_warnings(getattr(self, "_physics_sim_view", None)):
             indices = self._resolve_env_indices(env_indices)
             poses = self._physics_view.get_root_transforms()
             if positions is not None:
@@ -390,7 +357,7 @@ class ArticulationView(_ArticulationView):
         return super().set_body_masses(values.reshape(-1, self.num_bodies), indices)
 
     def get_force_sensor_forces(self, env_indices: Optional[torch.Tensor] = None, clone: bool = False) -> torch.Tensor:
-        with disable_warnings(self._physics_sim_view):
+        with disable_warnings(getattr(self, "_physics_sim_view", None)):
             forces = torch.unflatten(self._physics_view.get_force_sensor_forces(), 0, self.shape)
         if clone:
             forces = forces.clone()
@@ -473,7 +440,7 @@ class RigidPrimView(_RigidPrimView):
         orientations: Optional[torch.Tensor] = None,
         env_indices: Optional[torch.Tensor] = None,
     ) -> None:
-        with disable_warnings(self._physics_sim_view):
+        with disable_warnings(getattr(self, "_physics_sim_view", None)):
             indices = self._resolve_env_indices(env_indices)
             poses = self._physics_view.get_transforms()
             if positions is not None:
@@ -616,6 +583,9 @@ class RigidPrimView(_RigidPrimView):
 
 @contextmanager
 def disable_warnings(physics_sim_view):
+    if physics_sim_view is None:
+        yield
+        return
     try:
         physics_sim_view.enable_warnings(False)
         yield

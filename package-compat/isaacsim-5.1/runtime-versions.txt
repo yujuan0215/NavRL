@@ -1,0 +1,25 @@
+# Observed from W&B offline run requirements.txt (2026-11-17).
+# Audit snapshot only: do not install this file wholesale; Isaac Sim owns CUDA/PyTorch ABI.
+# Current validated host/container configuration (2026-11-17):
+# Host workspace: /home/r14922114/Desktop/isaacsim-workspace
+# Container mount: /workspace
+# Docker image: isaac-sim-5.1-omnidrones:gui-navrl (local committed image, not in Git)
+# GPU access: Docker container created with --gpus all
+# Writable shared workspace: supplementary group GID 2000 (host name isaac-workspace)
+# Successful eval summary: env_frames=64, render_frame_count=150, episode_len=300,
+# truncated=1, rollout_fps about 41.3; reached normal configured episode limit.
+# Reproduce exact Python package layer on another host by transferring the image
+# with docker save/load, or rebuild and verify the packages there.
+Python runtime: 3.11 (stack traces under /isaac-sim/kit/python/lib/python3.11)
+Isaac Sim: 5.1.0 (container runtime)
+Isaac Lab source checkout: v2.3.2, commit 37ddf626871758333d6ed89cf64ad702aef127d0
+Isaac Lab extension package version: 0.54.2
+PyTorch: 2.7.0+cu128
+TorchRL: 0.10.0
+TensorDict: 0.10.0
+NumPy: 1.26.0
+W&B: 0.31.0
+MoviePy: 2.2.1
+imageio-ffmpeg: 0.8.1
+Hydra Core: 1.3.8
+PyYAML: 6.0.2
