@@ -1,0 +1,3 @@
+mask_gru_fixyaw 0
+mask_gru_fixyaw 1
+mask_gru_fixyaw 2

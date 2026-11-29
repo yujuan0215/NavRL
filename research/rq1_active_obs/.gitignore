@@ -1,0 +1,3 @@
+# model checkpoints are large (~336 MB); keep only training curves (log.jsonl)
+*.pt
+__pycache__/

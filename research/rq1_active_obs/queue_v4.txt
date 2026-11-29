@@ -1,0 +1,12 @@
+mask_gru 3
+mask_gru 4
+peekroute_w01 3
+peekroute_w01 4
+peekroute_w03 3
+peekroute_w03 4
+peekroute_w005 0
+peekroute_w005 1
+peekroute_w005 2
+peekroute_w02 0
+peekroute_w02 1
+peekroute_w02 2

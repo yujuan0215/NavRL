@@ -1,0 +1,175 @@
+"""Recurrent PPO for the warehouse occlusion env.
+
+Conditions (see README):
+  oracle_ff   : GT obstacle state always given (NavRL leak), MLP          -> upper bound
+  mask_ff     : visibility-masked, MLP, no memory                         -> reactive
+  mask_gru    : visibility-masked, GRU memory, task reward only           -> RQ1 key arm
+  mask_gru_ro : as mask_gru + explicit re-observation reward (r_obs)      -> RQ1 comparison
+  null360_gru : 360 deg FOV (occlusion kept), GRU -> camera yaw carries no info: null for gaze
+"""
+import argparse, json, os, time
+import torch
+import torch.nn as nn
+from warehouse_env import WarehouseEnv
+
+CONDITIONS = {
+    "oracle_ff":   dict(obs_mode="oracle", recurrent=False, r_obs=0.0, fov=90.0),
+    "oracle_gru":  dict(obs_mode="oracle", recurrent=True,  r_obs=0.0, fov=90.0),
+    "mask_ff":     dict(obs_mode="mask",   recurrent=False, r_obs=0.0, fov=90.0),
+    "mask_gru":    dict(obs_mode="mask",   recurrent=True,  r_obs=0.0, fov=90.0),
+    "mask_gru_ro": dict(obs_mode="mask",   recurrent=True,  r_obs=0.1, fov=90.0),
+    "null360_gru": dict(obs_mode="mask",   recurrent=True,  r_obs=0.0, fov=360.0),
+    # "peek" reward: any newly observed / long-unseen floor area (like peeking round a corner)
+    # control: 90 deg camera locked to the travel direction (no free head turning)
+    "mask_gru_fixyaw": dict(obs_mode="mask", recurrent=True, r_obs=0.0, fov=90.0, yaw_follow_vel=True),
+    "mask_gru_peek": dict(obs_mode="mask", recurrent=True,  r_obs=0.0, fov=90.0, r_peek=0.1),
+    # v2: only blind spots beside the planned route ahead, gated by forward progress; weight sweep
+    "peekroute_w003": dict(obs_mode="mask", recurrent=True, r_obs=0.0, fov=90.0, r_peek=0.03, peek_route=True),
+    "peekroute_w005": dict(obs_mode="mask", recurrent=True, r_obs=0.0, fov=90.0, r_peek=0.05, peek_route=True),
+    "peekroute_w01":  dict(obs_mode="mask", recurrent=True, r_obs=0.0, fov=90.0, r_peek=0.1,  peek_route=True),
+    "peekroute_w02":  dict(obs_mode="mask", recurrent=True, r_obs=0.0, fov=90.0, r_peek=0.2,  peek_route=True),
+    "peekroute_w03":  dict(obs_mode="mask", recurrent=True, r_obs=0.0, fov=90.0, r_peek=0.3,  peek_route=True),
+    # --- oracle repair candidates ---
+    "oracle_ff_sort":  dict(obs_mode="oracle",     recurrent=False, r_obs=0.0, fov=90.0, sort=True),
+    "oracle_gru_sort": dict(obs_mode="oracle",     recurrent=True,  r_obs=0.0, fov=90.0, sort=True),
+    "mask_gru_sort":   dict(obs_mode="mask",       recurrent=True,  r_obs=0.0, fov=90.0, sort=True),
+}
+
+
+class Policy(nn.Module):
+    def __init__(self, obs_dim, act_dim=3, hidden=256, recurrent=True):
+        super().__init__()
+        self.recurrent, self.hidden = recurrent, hidden
+        self.enc = nn.Sequential(nn.Linear(obs_dim, hidden), nn.ELU(), nn.Linear(hidden, hidden), nn.ELU())
+        self.gru = nn.GRUCell(hidden, hidden) if recurrent else None
+        self.mu = nn.Linear(hidden, act_dim)
+        self.v = nn.Linear(hidden, 1)
+        self.logstd = nn.Parameter(torch.full((act_dim,), -0.5))
+        nn.init.orthogonal_(self.mu.weight, 0.01); nn.init.zeros_(self.mu.bias)
+
+    def init_h(self, B, device):
+        return torch.zeros(B, self.hidden, device=device)
+
+    def step(self, obs, h, first):
+        x = self.enc(obs)
+        if self.recurrent:
+            h = self.gru(x, h * (1.0 - first.float())[:, None])
+            x = h
+        return self.mu(x), self.v(x).squeeze(-1), h
+
+    def dist(self, mu):
+        return torch.distributions.Normal(mu, self.logstd.clamp(-3.0, 0.0).exp().expand_as(mu))
+
+
+def train(args):
+    cfg = CONDITIONS[args.cond]
+    torch.manual_seed(args.seed)
+    dev = torch.device(args.device)
+    env = WarehouseEnv(args.num_envs, dev, fov_deg=cfg["fov"], obs_mode=cfg["obs_mode"],
+                       r_obs=cfg["r_obs"], seed=args.seed, sort_dyn=cfg.get("sort", False),
+                       r_peek=cfg.get("r_peek", 0.0), peek_route=cfg.get("peek_route", False),
+                       yaw_follow_vel=cfg.get("yaw_follow_vel", False))
+    pol = Policy(env.obs_dim, recurrent=cfg["recurrent"]).to(dev)
+    opt = torch.optim.Adam(pol.parameters(), lr=args.lr, eps=1e-5)
+    T, B = args.horizon, args.num_envs
+    out = os.path.join(args.out, f"{args.cond}_s{args.seed}")
+    os.makedirs(out, exist_ok=True)
+    log = open(os.path.join(out, "log.jsonl"), "w")
+
+    obs = env.observe()
+    h = pol.init_h(B, dev)
+    done_prev = torch.ones(B, dtype=torch.bool, device=dev)
+    t0 = time.time()
+    for it in range(args.iters):
+        h0 = h.clone()
+        bo = torch.zeros(T, B, env.obs_dim, device=dev)
+        bf = torch.zeros(T, B, dtype=torch.bool, device=dev)
+        ba = torch.zeros(T, B, 3, device=dev)
+        blp = torch.zeros(T, B, device=dev)
+        bv = torch.zeros(T, B, device=dev)
+        br = torch.zeros(T, B, device=dev)
+        bd = torch.zeros(T, B, dtype=torch.bool, device=dev)
+        n_done = n_succ = n_coll = 0
+        with torch.no_grad():
+            for t in range(T):
+                mu, v, h = pol.step(obs, h, done_prev)
+                d = pol.dist(mu)
+                a = d.sample()
+                bo[t], bf[t], ba[t], blp[t], bv[t] = obs, done_prev, a, d.log_prob(a).sum(-1), v
+                obs, r, done, info = env.step(a)
+                br[t], bd[t] = r, done
+                done_prev = done
+                n_done += done.sum().item(); n_succ += info["success"].sum().item()
+                n_coll += info["collision"].sum().item()
+            _, v_last, _ = pol.step(obs, h, done_prev)
+            adv = torch.zeros(T, B, device=dev)
+            gae = torch.zeros(B, device=dev)
+            for t in reversed(range(T)):
+                nv = v_last if t == T - 1 else bv[t + 1]
+                nd = 1.0 - bd[t].float()
+                delta = br[t] + args.gamma * nv * nd - bv[t]
+                gae = delta + args.gamma * args.lam * nd * gae
+                adv[t] = gae
+            ret = adv + bv
+
+        stats = []
+        for _ in range(args.epochs):
+            perm = torch.randperm(B, device=dev).chunk(args.minibatches)
+            for idx in perm:
+                hh = h0[idx]
+                mus, vs = [], []
+                for t in range(T):
+                    mu, v, hh = pol.step(bo[t, idx], hh, bf[t, idx])
+                    mus.append(mu); vs.append(v)
+                mu = torch.stack(mus); v = torch.stack(vs)
+                d = pol.dist(mu)
+                lp = d.log_prob(ba[:, idx]).sum(-1)
+                A = adv[:, idx]
+                A = (A - A.mean()) / (A.std() + 1e-8)
+                ratio = (lp - blp[:, idx]).exp()
+                pl = -torch.min(ratio * A, ratio.clamp(1 - args.clip, 1 + args.clip) * A).mean()
+                vl = 0.5 * ((v - ret[:, idx]) ** 2).mean()
+                ent = d.entropy().sum(-1).mean()
+                bound = (torch.relu(mu.abs() - 1.0) ** 2).mean()   # keep mean inside action range
+                loss = pl + args.vf * vl - args.ent * ent + 0.1 * bound
+                opt.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(pol.parameters(), 0.5)
+                opt.step()
+                stats.append([pl.item(), vl.item(), ent.item()])
+        s = torch.tensor(stats).mean(0).tolist()
+        rec = dict(it=it, steps=(it + 1) * T * B, episodes=n_done,
+                   succ=n_succ / max(n_done, 1), coll=n_coll / max(n_done, 1),
+                   rew=br.sum().item() / max(n_done, 1), pl=s[0], vl=s[1], ent=s[2],
+                   wall=time.time() - t0)
+        log.write(json.dumps(rec) + "\n"); log.flush()
+        if it % 20 == 0 or it == args.iters - 1:
+            print(f"[{args.cond} s{args.seed}] it {it:4d} steps {rec['steps']/1e6:6.1f}M "
+                  f"succ {rec['succ']:.3f} coll {rec['coll']:.3f} ent {s[2]:.2f} "
+                  f"{rec['wall']:.0f}s", flush=True)
+        if args.save_every and (it + 1) % args.save_every == 0 and it + 1 < args.iters:
+            torch.save(dict(state=pol.state_dict(), cond=args.cond, cfg=cfg, obs_dim=env.obs_dim),
+                       os.path.join(out, f"policy_it{it + 1}.pt"))
+    torch.save(dict(state=pol.state_dict(), cond=args.cond, cfg=cfg, obs_dim=env.obs_dim),
+               os.path.join(out, "policy.pt"))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--cond", required=True, choices=list(CONDITIONS))
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--device", default="cuda")
+    p.add_argument("--num_envs", type=int, default=2048)
+    p.add_argument("--horizon", type=int, default=64)
+    p.add_argument("--iters", type=int, default=400)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--gamma", type=float, default=0.99)
+    p.add_argument("--lam", type=float, default=0.95)
+    p.add_argument("--clip", type=float, default=0.2)
+    p.add_argument("--vf", type=float, default=0.5)
+    p.add_argument("--ent", type=float, default=0.01)
+    p.add_argument("--epochs", type=int, default=4)
+    p.add_argument("--minibatches", type=int, default=4)
+    p.add_argument("--save_every", type=int, default=100)
+    p.add_argument("--out", default="runs")
+    train(p.parse_args())
