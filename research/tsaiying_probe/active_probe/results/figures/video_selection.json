@@ -1,0 +1,11 @@
+{
+  "episode": 0,
+  "training_seed": 0,
+  "selection": "Fixed in advance: episode 0. No outcome-based selection.",
+  "controllers": [
+    "direct",
+    "reactive_s0",
+    "gru_s0",
+    "gru_info_s0"
+  ]
+}

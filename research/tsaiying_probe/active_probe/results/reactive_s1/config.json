@@ -1,0 +1,8 @@
+{
+  "variant": "reactive",
+  "seed": 1,
+  "steps": 1048576,
+  "envs": 128,
+  "device": "cpu",
+  "out": "results/reactive_s1"
+}

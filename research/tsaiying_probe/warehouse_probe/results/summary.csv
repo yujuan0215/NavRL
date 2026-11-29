@@ -1,0 +1,7 @@
+controller,label,episodes,successes,success_rate,collisions,timeouts,shelf_collisions,moving_collisions,boundary_failures,mean_success_time_s,mean_success_path_m,mean_reveals
+direct,Direct,12,0,0.0,12,0,0,12,0,,,5.833333333333333
+reactive_dwa,Reactive DWA,12,7,0.5833333333333334,5,0,0,5,0,14.345622119815667,12.880952153887067,5.333333333333333
+slow_dwa,Slow DWA,12,0,0.0,12,0,0,12,0,,,5.5
+peek_dwa,Fixed peek + DWA,12,1,0.08333333333333333,11,0,0,11,0,18.5,12.84780502319336,5.666666666666667
+ppo_pretrained,NavRL pretrained PPO,12,3,0.25,9,0,1,8,0,14.069892473118278,13.456321080525717,5.5
+ppo_finetuned,NavRL finetuned PPO,12,2,0.16666666666666666,10,0,1,9,0,13.669354838709676,13.360525131225586,5.416666666666667

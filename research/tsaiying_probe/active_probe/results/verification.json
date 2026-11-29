@@ -1,0 +1,56 @@
+{
+  "passed": true,
+  "episode_count": 5376,
+  "controller_condition_groups": 42,
+  "episodes_per_group": 128,
+  "training_transitions": 9437184,
+  "paired_initial_scenarios": true,
+  "finite_checkpoints": [
+    {
+      "path": "results/gru_info_s0/policy.pt",
+      "steps": 1048576,
+      "sha256": "d57fffd027ebee968f1103c96e480da54a4cd2518ba2ebbe04784226bf00b792"
+    },
+    {
+      "path": "results/gru_info_s1/policy.pt",
+      "steps": 1048576,
+      "sha256": "bf806afe8f6c69888c40aeff9b3124709a0649e32be8d2652c7341dd751634d7"
+    },
+    {
+      "path": "results/gru_info_s2/policy.pt",
+      "steps": 1048576,
+      "sha256": "dc3ce8cb1d5a0a0563fd205f399a49634c48b082684dd0cb9e7ad0aaa463ac3b"
+    },
+    {
+      "path": "results/gru_s0/policy.pt",
+      "steps": 1048576,
+      "sha256": "1c38c0f062eaf897b1e55135423ccbddccbff29229ad7b119201d85bcaef9bb4"
+    },
+    {
+      "path": "results/gru_s1/policy.pt",
+      "steps": 1048576,
+      "sha256": "ca83f24e341f6eef4c4197db421a7f8ad44bfea259d7003fb4c996862ec5c5cb"
+    },
+    {
+      "path": "results/gru_s2/policy.pt",
+      "steps": 1048576,
+      "sha256": "09388eb3b084a92adf22fda8b98988a339bf4e04b9f5cf8dd9b91199d7b7a308"
+    },
+    {
+      "path": "results/reactive_s0/policy.pt",
+      "steps": 1048576,
+      "sha256": "988536415e8f659efb962816246fc97c1513ec0a64a63ee1a102dd314552804d"
+    },
+    {
+      "path": "results/reactive_s1/policy.pt",
+      "steps": 1048576,
+      "sha256": "c7cba2744e89baef43ba56ba95104f95ce2adb2b5c7d4433bb236bbfb7357e07"
+    },
+    {
+      "path": "results/reactive_s2/policy.pt",
+      "steps": 1048576,
+      "sha256": "a3bea9d9c01447ee9660867d4e2960424570e12216fbb3b34d2baec7f3373729"
+    }
+  ],
+  "torch_version": "2.10.0"
+}

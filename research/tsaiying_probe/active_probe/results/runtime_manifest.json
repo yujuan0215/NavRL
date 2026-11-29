@@ -1,0 +1,26 @@
+{
+  "date": "2026-11-29",
+  "python": "3.11.13",
+  "torch": "2.7.0+cu128",
+  "cuda_available": true,
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "benchmark_compute": "CPU",
+  "navrl_compute": "cuda:0",
+  "source_sha256": {
+    "env.py": "2bc11f6e1bceb3ac07f4c9d163807631560431142b75743080cda4112a867321",
+    "evaluate.py": "f655fd4b403276278533f5e8146ba4a8c7883131d06774675ac95e0f9523cc58",
+    "isaac_scene_check.py": "67cc7114d4255910d1b42254df1bcabbe977b643c4f2cb66433ebcbc48389be8",
+    "navrl_visibility.py": "776586f02d07b2c0fdeea165892b84df911a163905a32d4547b951ee17ef614b",
+    "ppo.py": "d290a97435c73aac54662b8966cdf7bbfa9e3f8cff0e8d0803236425a0f9909a",
+    "prepare_navrl.py": "09195e506b19001458caf16f0b8d6d6e07b357d3506fb3b371aeae4e4cc7008d",
+    "render_results.py": "4898a916a60b241c406cd1855d39c0c73219fb9494ce1bef1239ee328c332b6b",
+    "verify_results.py": "221a845edb23ef9a70cd73a6b50dd8defbf396e77760b5fb62ba7b77232caebb"
+  },
+  "navrl_eval_smoke_exit_code": 0,
+  "navrl_minimal_eval_smoke_exit_code": 0,
+  "navrl_minimal_train_exit_code": 0,
+  "navrl_train_frames": 512,
+  "navrl_ppo_updates": 16,
+  "full_navrl_gru_comparison_completed": false,
+  "learned_active_perception_demonstrated": false
+}

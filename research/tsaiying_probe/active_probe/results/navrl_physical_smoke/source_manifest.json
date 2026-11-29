@@ -1,0 +1,8 @@
+{
+  "source": "/workspace/NavRL/isaac-training",
+  "source_env_sha256": "83dbdcb7e5e75f912c106a994d5c45bcb87bf77b6d4ec2deb52e05a47ddc9c32",
+  "patched_env_sha256": "9fb79aa15c41f72bb0a0f434b15c868b585058c99de1b23956832f13a545be09",
+  "minimal_scene": true,
+  "limitation": "Minimal deterministic single-drone/shelf/obstacle scene. Original drone dynamics, reward and controller retained; spawn, goal, obstacle trajectory and static scene changed. No GRU integration.",
+  "adapter_sha256": "776586f02d07b2c0fdeea165892b84df911a163905a32d4547b951ee17ef614b"
+}

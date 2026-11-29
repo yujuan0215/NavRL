@@ -1,0 +1,8 @@
+{
+  "seed": 0,
+  "frames": 65536,
+  "updates": 128,
+  "pretrained_initialization": true,
+  "seconds": 117.9700574874878,
+  "note": "Eight independent drone collision groups share one exogenous obstacle process; fixed shelf map."
+}

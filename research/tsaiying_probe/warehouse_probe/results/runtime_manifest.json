@@ -1,0 +1,38 @@
+{
+  "python": "3.11.13",
+  "torch": "2.7.0+cu128",
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "isaacsim": "5.1.0-rc.19+release.26219.9c81211b.gl",
+  "physics_dt": 0.016129032258064516,
+  "backend": "Actual NavRL Hummingbird dynamics / Lee controller / Isaac Sim",
+  "evaluation_episodes": 72,
+  "paired_scenarios": 12,
+  "finetuning": {
+    "seed": 0,
+    "frames": 65536,
+    "updates": 128,
+    "pretrained_initialization": true,
+    "seconds": 117.9700574874878,
+    "note": "Eight independent drone collision groups share one exogenous obstacle process; fixed shelf map."
+  },
+  "checkpoint_finite": true,
+  "pretrained_sha256": "51fa3dbdc6ba89626b5dad3a4638deb53d40aa6f0caa9b289657da4a8e0b60c3",
+  "source_sha256": {
+    "analyze.py": "0abb400776bfaadc05ba4a4934693e92ba5b86098cff7fb90288488cf62abdad",
+    "controllers.py": "32ce8adff69d42d05055700309e707bb19a3a64ec5bfaeb69396605304341668",
+    "layout.py": "b6624d8f464b07ca07ecb8501cb544a875505f715f6b8a18ea77592aa08b427f",
+    "make_snapshot.py": "ecbd869221dace4e15f34df32928965c270970b13fcdf388788170297b888a15",
+    "navrl_visibility.py": "4e3b8ddc93ecf8bb16fa2ca806f0f163f3a053ed382e7b1c3514a24a7c0e05d1",
+    "run_physics.py": "bd2240a5f034e9d41135e1c25f5ba6333c900db1f74440f1acd03be5d1d368b4",
+    "test_protocol.py": "f5801e1242b642e3f7f229a2c48a8019caf3cfd658ad6093118b38a35c529bc4",
+    "warehouse_env.py": "3edd0813d77ec8d6d4fbe09b4cbdb8b99fcdd2d7b0d0497ace11633f77237223",
+    "write_report.py": "0256ccb9aca8ae59961c2dfa76f93f89484090ef0b19b36e97f66e1acc210561"
+  },
+  "limitations": [
+    "One layout and one finetuning seed",
+    "Shared exogenous motion in vectorized training",
+    "Geometric safety termination, not contact-sensor labels",
+    "Rule and PPO controller action profiles differ",
+    "No GRU, information reward, world model, or ROS shield in this experiment"
+  ]
+}

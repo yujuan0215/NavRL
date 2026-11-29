@@ -1,0 +1,13 @@
+{
+  "episode": 0,
+  "scenario_seed": 10000,
+  "selection": "Fixed episode 0, never selected by outcomes.",
+  "controllers": [
+    "direct",
+    "reactive_dwa",
+    "slow_dwa",
+    "peek_dwa",
+    "ppo_pretrained",
+    "ppo_finetuned"
+  ]
+}

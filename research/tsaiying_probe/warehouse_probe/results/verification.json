@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "paired_scenarios": true,
+  "counts": {
+    "direct": 12,
+    "reactive_dwa": 12,
+    "slow_dwa": 12,
+    "peek_dwa": 12,
+    "ppo_pretrained": 12,
+    "ppo_finetuned": 12
+  },
+  "episodes": 72,
+  "backend": "Isaac Sim / NavRL Hummingbird / Lee velocity controller",
+  "note": "One layout, twelve random motion scenarios, one finetuning seed; pilot comparison."
+}
