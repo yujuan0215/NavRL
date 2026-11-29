@@ -1,0 +1,455 @@
+{
+  "rules": {
+    "forward": {
+      "success_rate": 0.86328125,
+      "collision_rate": 0.13671875,
+      "mean_duration_s": 4.413281274028122
+    },
+    "scan": {
+      "success_rate": 1,
+      "collision_rate": 0,
+      "mean_duration_s": 4.757421910762787
+    },
+    "sham": {
+      "success_rate": 0.859375,
+      "collision_rate": 0.140625,
+      "mean_duration_s": 4.403515649028122
+    },
+    "slow": {
+      "success_rate": 0.75,
+      "collision_rate": 0.25,
+      "mean_duration_s": 6.0332031305879354
+    },
+    "blind_wait": {
+      "success_rate": 1,
+      "collision_rate": 0,
+      "mean_duration_s": 6.519921889528632
+    }
+  },
+  "learned": {
+    "ppo": {
+      "0": {
+        "opaque": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.916406325995922,
+          "mean_pre_yaw_abs_deg": 53.14032861404504
+        },
+        "transparent": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 5.8531251307576895,
+          "mean_pre_yaw_abs_deg": 56.956497590045394
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.143359389156103,
+          "mean_pre_yaw_abs_deg": 52.99055418487237
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.189453202299774,
+          "mean_pre_yaw_abs_deg": 54.55495215827504
+        },
+        "fixed_yaw": {
+          "success_rate": 0.86328125,
+          "collision_rate": 0.13671875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.722265678457916,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.90234375,
+          "collision_rate": 0.09765625,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.721875063143671,
+          "mean_pre_yaw_abs_deg": 53.43871634023146
+        }
+      },
+      "1": {
+        "opaque": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.904687501490116,
+          "mean_pre_yaw_abs_deg": 42.992138079150905
+        },
+        "transparent": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 5.985937561839819,
+          "mean_pre_yaw_abs_deg": 41.75417976570145
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.143359389156103,
+          "mean_pre_yaw_abs_deg": 44.16706309805061
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.141406263224781,
+          "mean_pre_yaw_abs_deg": 44.16706309805061
+        },
+        "fixed_yaw": {
+          "success_rate": 0.86328125,
+          "collision_rate": 0.13671875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.583593773655593,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.90234375,
+          "collision_rate": 0.09765625,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.71367188449949,
+          "mean_pre_yaw_abs_deg": 43.32891592410402
+        }
+      },
+      "2": {
+        "opaque": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.914062522351742,
+          "mean_pre_yaw_abs_deg": 37.8264865271182
+        },
+        "transparent": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 5.9062500316649675,
+          "mean_pre_yaw_abs_deg": 38.23152136061373
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.143750013783574,
+          "mean_pre_yaw_abs_deg": 38.929305212269654
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.141406263224781,
+          "mean_pre_yaw_abs_deg": 38.929305212269654
+        },
+        "fixed_yaw": {
+          "success_rate": 0.86328125,
+          "collision_rate": 0.13671875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.532031268812716,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.90234375,
+          "collision_rate": 0.09765625,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.728906256146729,
+          "mean_pre_yaw_abs_deg": 38.158626073315276
+        }
+      }
+    },
+    "grpo": {
+      "0": {
+        "opaque": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.15664064604789,
+          "mean_pre_yaw_abs_deg": 6.98950601712121
+        },
+        "transparent": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.156250020489097,
+          "mean_pre_yaw_abs_deg": 7.600416075738881
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.1421875124797225,
+          "mean_pre_yaw_abs_deg": 6.74369891810981
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.15664064604789,
+          "mean_pre_yaw_abs_deg": 6.98950601712121
+        },
+        "fixed_yaw": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.151171897538006,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.8046875,
+          "collision_rate": 0.1953125,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.227734379470348,
+          "mean_pre_yaw_abs_deg": 7.036117455832985
+        }
+      },
+      "1": {
+        "opaque": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.143359386362135,
+          "mean_pre_yaw_abs_deg": 1.8006783481969222
+        },
+        "transparent": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.143359386362135,
+          "mean_pre_yaw_abs_deg": 2.0090037346382905
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.141406263224781,
+          "mean_pre_yaw_abs_deg": 2.0714444102259413
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.143359386362135,
+          "mean_pre_yaw_abs_deg": 1.8006783481969222
+        },
+        "fixed_yaw": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.143359386362135,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.8203125,
+          "collision_rate": 0.1796875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.235546882264316,
+          "mean_pre_yaw_abs_deg": 1.869937855847435
+        }
+      },
+      "2": {
+        "opaque": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.141406263224781,
+          "mean_pre_yaw_abs_deg": 10.432629432312597
+        },
+        "transparent": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.141406263224781,
+          "mean_pre_yaw_abs_deg": 10.465887454325653
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.141406263224781,
+          "mean_pre_yaw_abs_deg": 11.41239147567141
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.141406263224781,
+          "mean_pre_yaw_abs_deg": 10.388377947356032
+        },
+        "fixed_yaw": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.157812524586916,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.8125,
+          "collision_rate": 0.1875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.220312510617077,
+          "mean_pre_yaw_abs_deg": 11.049789040649657
+        }
+      }
+    },
+    "gr2po": {
+      "0": {
+        "opaque": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.9406250566244125,
+          "mean_pre_yaw_abs_deg": 11.442081537596142
+        },
+        "transparent": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 5.244531283155084,
+          "mean_pre_yaw_abs_deg": 12.446726565413485
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.143359389156103,
+          "mean_pre_yaw_abs_deg": 10.14259527594257
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.188281249254942,
+          "mean_pre_yaw_abs_deg": 10.793834289901234
+        },
+        "fixed_yaw": {
+          "success_rate": 0.86328125,
+          "collision_rate": 0.13671875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.536328139714897,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.89453125,
+          "collision_rate": 0.10546875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.751953164115548,
+          "mean_pre_yaw_abs_deg": 11.603617195668862
+        }
+      },
+      "1": {
+        "opaque": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.949218798428774,
+          "mean_pre_yaw_abs_deg": 22.270250217954516
+        },
+        "transparent": {
+          "success_rate": 0.828125,
+          "collision_rate": 0,
+          "timeout_rate": 0.171875,
+          "mean_duration_s": 6.1378906480968,
+          "mean_pre_yaw_abs_deg": 25.04798757486111
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.14296876359731,
+          "mean_pre_yaw_abs_deg": 21.519571366993816
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.155859392136335,
+          "mean_pre_yaw_abs_deg": 21.581686581399474
+        },
+        "fixed_yaw": {
+          "success_rate": 0.86328125,
+          "collision_rate": 0.13671875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.532031268812716,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.90234375,
+          "collision_rate": 0.09765625,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.761718788184226,
+          "mean_pre_yaw_abs_deg": 22.385596164811126
+        }
+      },
+      "2": {
+        "opaque": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.912500023841858,
+          "mean_pre_yaw_abs_deg": 14.890493135038444
+        },
+        "transparent": {
+          "success_rate": 1,
+          "collision_rate": 0,
+          "timeout_rate": 0,
+          "mean_duration_s": 5.791015708819032,
+          "mean_pre_yaw_abs_deg": 18.093145694922534
+        },
+        "no_early": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.142578138038516,
+          "mean_pre_yaw_abs_deg": 13.504241069372657
+        },
+        "no_side": {
+          "success_rate": 0.75,
+          "collision_rate": 0.25,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.179687507450581,
+          "mean_pre_yaw_abs_deg": 14.029258577670722
+        },
+        "fixed_yaw": {
+          "success_rate": 0.86328125,
+          "collision_rate": 0.13671875,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.532812518067658,
+          "mean_pre_yaw_abs_deg": 0.0
+        },
+        "stress_timing": {
+          "success_rate": 0.90234375,
+          "collision_rate": 0.09765625,
+          "timeout_rate": 0,
+          "mean_duration_s": 4.73710938449949,
+          "mean_pre_yaw_abs_deg": 15.068220063363585
+        }
+      }
+    }
+  },
+  "paired_rule_differences": {
+    "scan_minus_forward": {
+      "mean": 0.13671875,
+      "better": 35,
+      "worse": 0
+    },
+    "scan_minus_sham": {
+      "mean": 0.140625,
+      "better": 36,
+      "worse": 0
+    },
+    "scan_minus_slow": {
+      "mean": 0.25,
+      "better": 64,
+      "worse": 0
+    },
+    "scan_minus_blind_wait": {
+      "mean": 0.0,
+      "better": 0,
+      "worse": 0
+    }
+  }
+}
