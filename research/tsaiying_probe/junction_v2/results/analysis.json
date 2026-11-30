@@ -1,0 +1,1722 @@
+{
+  "layout_sha256": "b6624d8f464b07ca07ecb8501cb544a875505f715f6b8a18ea77592aa08b427f",
+  "rules": {
+    "test": {
+      "forward": {
+        "n": 1024,
+        "success": 0.9033203125,
+        "collision": 0.0966796875,
+        "timeout": 0.0,
+        "duration_s": 5.0759765927214175,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.5726562812924385,
+        "brake_distance_m": null
+      },
+      "scan": {
+        "n": 1024,
+        "success": 0.97265625,
+        "collision": 0.02734375,
+        "timeout": 0.0,
+        "duration_s": 5.415039096958935,
+        "yaw_deg": 10.480557585921273,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.6917772109691913,
+        "brake_distance_m": null
+      },
+      "sham": {
+        "n": 1024,
+        "success": 0.8916015625,
+        "collision": 0.1083984375,
+        "timeout": 0.0,
+        "duration_s": 5.033203154336661,
+        "yaw_deg": 9.777324114590353,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.6917772109691913,
+        "brake_distance_m": null
+      },
+      "conditional_scan": {
+        "n": 1024,
+        "success": 0.9677734375,
+        "collision": 0.0322265625,
+        "timeout": 0.0,
+        "duration_s": 5.395703159738332,
+        "yaw_deg": 5.707695598018651,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.6887097006203027,
+        "brake_distance_m": null
+      },
+      "conditional_sham": {
+        "n": 1024,
+        "success": 0.8916015625,
+        "collision": 0.1083984375,
+        "timeout": 0.0,
+        "duration_s": 5.033203154336661,
+        "yaw_deg": 5.033764297733877,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.6887097006203027,
+        "brake_distance_m": null
+      },
+      "slow": {
+        "n": 1024,
+        "success": 0.8720703125,
+        "collision": 0.00390625,
+        "timeout": 0.1240234375,
+        "duration_s": 7.351953104604036,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.8400530872041414,
+        "brake_distance_m": null
+      },
+      "blind_wait": {
+        "n": 1024,
+        "success": 1.0,
+        "collision": 0.0,
+        "timeout": 0.0,
+        "duration_s": 6.5,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 2.0384615786195748,
+        "brake_distance_m": null
+      }
+    },
+    "timing_holdout": {
+      "forward": {
+        "n": 1024,
+        "success": 0.802734375,
+        "collision": 0.197265625,
+        "timeout": 0.0,
+        "duration_s": 4.6953125291038305,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.5601449531057607,
+        "brake_distance_m": null
+      },
+      "scan": {
+        "n": 1024,
+        "success": 0.9208984375,
+        "collision": 0.0791015625,
+        "timeout": 0.0,
+        "duration_s": 5.257714878069237,
+        "yaw_deg": 10.554832282949958,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.836604800085174,
+        "brake_distance_m": null
+      },
+      "sham": {
+        "n": 1024,
+        "success": 0.8017578125,
+        "collision": 0.1982421875,
+        "timeout": 0.0,
+        "duration_s": 4.691601591417566,
+        "yaw_deg": 9.510125671015137,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.836604800085174,
+        "brake_distance_m": null
+      },
+      "conditional_scan": {
+        "n": 1024,
+        "success": 0.9130859375,
+        "collision": 0.0869140625,
+        "timeout": 0.0,
+        "duration_s": 5.227148471632972,
+        "yaw_deg": 5.769073003584074,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.8339674174785614,
+        "brake_distance_m": null
+      },
+      "conditional_sham": {
+        "n": 1024,
+        "success": 0.8017578125,
+        "collision": 0.1982421875,
+        "timeout": 0.0,
+        "duration_s": 4.691601591417566,
+        "yaw_deg": 4.772413419897957,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.8339674174785614,
+        "brake_distance_m": null
+      },
+      "slow": {
+        "n": 1024,
+        "success": 0.845703125,
+        "collision": 0.0107421875,
+        "timeout": 0.1435546875,
+        "duration_s": 7.247460909886286,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 2.1856764276717007,
+        "brake_distance_m": null
+      },
+      "blind_wait": {
+        "n": 1024,
+        "success": 0.9873046875,
+        "collision": 0.0,
+        "timeout": 0.0126953125,
+        "duration_s": 6.5340820318087935,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 2.2901857199656237,
+        "brake_distance_m": null
+      }
+    },
+    "geometry_holdout": {
+      "forward": {
+        "n": 1024,
+        "success": 0.9013671875,
+        "collision": 0.0986328125,
+        "timeout": 0.0,
+        "duration_s": 5.062500031432137,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.5716535660225575,
+        "brake_distance_m": null
+      },
+      "scan": {
+        "n": 1024,
+        "success": 0.9521484375,
+        "collision": 0.0478515625,
+        "timeout": 0.0,
+        "duration_s": 5.3289062846452,
+        "yaw_deg": 10.439814875112663,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.7103448499102807,
+        "brake_distance_m": null
+      },
+      "sham": {
+        "n": 1024,
+        "success": 0.8681640625,
+        "collision": 0.1318359375,
+        "timeout": 0.0,
+        "duration_s": 4.935058624716476,
+        "yaw_deg": 9.694253347453213,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.7103448499102807,
+        "brake_distance_m": null
+      },
+      "conditional_scan": {
+        "n": 1024,
+        "success": 0.9482421875,
+        "collision": 0.0517578125,
+        "timeout": 0.0,
+        "duration_s": 5.313183628721163,
+        "yaw_deg": 5.671932342742688,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.7072580870120757,
+        "brake_distance_m": null
+      },
+      "conditional_sham": {
+        "n": 1024,
+        "success": 0.8681640625,
+        "collision": 0.1318359375,
+        "timeout": 0.0,
+        "duration_s": 4.935058624716476,
+        "yaw_deg": 4.953741961917448,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.7072580870120757,
+        "brake_distance_m": null
+      },
+      "slow": {
+        "n": 1024,
+        "success": 0.8818359375,
+        "collision": 0.00390625,
+        "timeout": 0.1142578125,
+        "duration_s": 7.345898415427655,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 1.847745390722543,
+        "brake_distance_m": null
+      },
+      "blind_wait": {
+        "n": 1024,
+        "success": 1.0,
+        "collision": 0.0,
+        "timeout": 0.0,
+        "duration_s": 6.506054688245058,
+        "yaw_deg": 0.0,
+        "scan_episode_rate": null,
+        "first_visible_s": 2.0403183379287113,
+        "brake_distance_m": null
+      }
+    }
+  },
+  "learned": {
+    "ppo": {
+      "opaque": {
+        "success_mean": 0.9892578125,
+        "success_sd": 0.0009765625,
+        "duration_mean": 5.007324282545596,
+        "yaw_deg_mean": 28.021185503564382,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.98828125,
+            "collision": 0.01171875,
+            "timeout": 0.0,
+            "duration_s": 4.973437575390562,
+            "yaw_deg": 30.32002710139484,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 1.683554407456193,
+            "brake_distance_m": 1.6384268154832349
+          },
+          {
+            "n": 1024,
+            "success": 0.9892578125,
+            "collision": 0.0107421875,
+            "timeout": 0.0,
+            "duration_s": 5.0158203593455255,
+            "yaw_deg": 26.440823072437876,
+            "scan_episode_rate": 1,
+            "first_visible_s": 1.6830239033509313,
+            "brake_distance_m": 1.637035108055297
+          },
+          {
+            "n": 1024,
+            "success": 0.990234375,
+            "collision": 0.009765625,
+            "timeout": 0.0,
+            "duration_s": 5.032714912900701,
+            "yaw_deg": 27.302706336860428,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 1.6827586509820953,
+            "brake_distance_m": 1.637807331720988
+          }
+        ]
+      },
+      "transparent": {
+        "success_mean": 1.0,
+        "success_sd": 0.0,
+        "duration_mean": 5.2993164725291235,
+        "yaw_deg_mean": 31.02653847572422,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 1.0,
+            "collision": 0.0,
+            "timeout": 0.0,
+            "duration_s": 5.243066477589309,
+            "yaw_deg": 34.08680898053882,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 0.32228117317593696,
+            "brake_distance_m": 2.1005551550123425
+          },
+          {
+            "n": 1024,
+            "success": 1.0,
+            "collision": 0.0,
+            "timeout": 0.0,
+            "duration_s": 5.276757861953229,
+            "yaw_deg": 30.61623128897452,
+            "scan_episode_rate": 1,
+            "first_visible_s": 0.3058355492527352,
+            "brake_distance_m": 2.1005551550123425
+          },
+          {
+            "n": 1024,
+            "success": 1.0,
+            "collision": 0.0,
+            "timeout": 0.0,
+            "duration_s": 5.378125078044832,
+            "yaw_deg": 28.376575157659317,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 0.3071618090415823,
+            "brake_distance_m": 2.1005551550123425
+          }
+        ]
+      },
+      "panoramic": {
+        "success_mean": 0.71484375,
+        "success_sd": 0.0670849394359203,
+        "duration_mean": 6.151692753192037,
+        "yaw_deg_mean": 40.01501394588124,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.6396484375,
+            "collision": 0.0,
+            "timeout": 0.3603515625,
+            "duration_s": 6.183691448532045,
+            "yaw_deg": 45.33438740456844,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 0.2803713576942287,
+            "brake_distance_m": 2.1005551550123425
+          },
+          {
+            "n": 1024,
+            "success": 0.736328125,
+            "collision": 0.0,
+            "timeout": 0.263671875,
+            "duration_s": 6.149218783713877,
+            "yaw_deg": 39.88363762091508,
+            "scan_episode_rate": 1,
+            "first_visible_s": 0.2803713576942287,
+            "brake_distance_m": 2.1005551550123425
+          },
+          {
+            "n": 1024,
+            "success": 0.7685546875,
+            "collision": 0.0,
+            "timeout": 0.2314453125,
+            "duration_s": 6.12216802733019,
+            "yaw_deg": 34.82701681216022,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 0.2803713576942287,
+            "brake_distance_m": 2.1005551550123425
+          }
+        ]
+      },
+      "no_early": {
+        "success_mean": 0.66015625,
+        "success_sd": 0.00390625,
+        "duration_mean": 4.0674805243810015,
+        "yaw_deg_mean": 24.865475507328338,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.6640625,
+            "collision": 0.3359375,
+            "timeout": 0.0,
+            "duration_s": 4.0776367876678705,
+            "yaw_deg": 26.585286094882168,
+            "scan_episode_rate": 0.75,
+            "first_visible_s": 2.8937500938773155,
+            "brake_distance_m": 0.49345382675528526
+          },
+          {
+            "n": 1024,
+            "success": 0.66015625,
+            "collision": 0.33984375,
+            "timeout": 0.0,
+            "duration_s": 4.058398473542184,
+            "yaw_deg": 22.853910019583967,
+            "scan_episode_rate": 1,
+            "first_visible_s": 2.888000085694449,
+            "brake_distance_m": 0.4747604349681309
+          },
+          {
+            "n": 1024,
+            "success": 0.65625,
+            "collision": 0.34375,
+            "timeout": 0.0,
+            "duration_s": 4.066406311932951,
+            "yaw_deg": 25.157230407518874,
+            "scan_episode_rate": 0.75,
+            "first_visible_s": 2.894704142092173,
+            "brake_distance_m": 0.48238192169094385
+          }
+        ]
+      },
+      "no_side": {
+        "success_mean": 0.6595052083333334,
+        "success_sd": 0.00406575390520729,
+        "duration_mean": 4.064290420617908,
+        "yaw_deg_mean": 24.870578510466533,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.6640625,
+            "collision": 0.3359375,
+            "timeout": 0.0,
+            "duration_s": 4.075293038506061,
+            "yaw_deg": 26.58900427160772,
+            "scan_episode_rate": 0.75,
+            "first_visible_s": 1.600000023841858,
+            "brake_distance_m": 1.718333085378011
+          },
+          {
+            "n": 1024,
+            "success": 0.658203125,
+            "collision": 0.341796875,
+            "timeout": 0.0,
+            "duration_s": 4.052832067711279,
+            "yaw_deg": 22.853910019583967,
+            "scan_episode_rate": 1,
+            "first_visible_s": null,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.65625,
+            "collision": 0.34375,
+            "timeout": 0.0,
+            "duration_s": 4.064746155636385,
+            "yaw_deg": 25.16882124020791,
+            "scan_episode_rate": 0.75,
+            "first_visible_s": 1.7285714490073067,
+            "brake_distance_m": 1.4857141290392195
+          }
+        ]
+      },
+      "fixed_yaw": {
+        "success_mean": 0.8844401041666666,
+        "success_sd": 0.002032876952603645,
+        "duration_mean": 4.918164106551558,
+        "yaw_deg_mean": 0.0,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.8837890625,
+            "collision": 0.1162109375,
+            "timeout": 0.0,
+            "duration_s": 4.887109420495108,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.6539568669504399,
+            "brake_distance_m": 1.6592193767701313
+          },
+          {
+            "n": 1024,
+            "success": 0.88671875,
+            "collision": 0.11328125,
+            "timeout": 0.0,
+            "duration_s": 4.934375037671998,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.6448029006253861,
+            "brake_distance_m": 1.663867583774057
+          },
+          {
+            "n": 1024,
+            "success": 0.8828125,
+            "collision": 0.1171875,
+            "timeout": 0.0,
+            "duration_s": 4.933007861487567,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.6548387414665633,
+            "brake_distance_m": 1.6589395268990175
+          }
+        ]
+      },
+      "timing_holdout": {
+        "success_mean": 0.9599609375,
+        "success_sd": 0.0025837415147115144,
+        "duration_mean": 4.977897200345372,
+        "yaw_deg_mean": 27.346157183907533,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.95703125,
+            "collision": 0.04296875,
+            "timeout": 0.0,
+            "duration_s": 4.946289137704298,
+            "yaw_deg": 29.62307270917904,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 1.8315650208875418,
+            "brake_distance_m": 1.5120237512360832
+          },
+          {
+            "n": 1024,
+            "success": 0.9619140625,
+            "collision": 0.0380859375,
+            "timeout": 0.0,
+            "duration_s": 4.987890670541674,
+            "yaw_deg": 25.715762240011593,
+            "scan_episode_rate": 1,
+            "first_visible_s": 1.8302387606243873,
+            "brake_distance_m": 1.5091402992329483
+          },
+          {
+            "n": 1024,
+            "success": 0.9609375,
+            "collision": 0.0390625,
+            "timeout": 0.0,
+            "duration_s": 4.999511792790145,
+            "yaw_deg": 26.699636602531967,
+            "scan_episode_rate": 0.7548828125,
+            "first_visible_s": 1.8293333673477172,
+            "brake_distance_m": 1.5112529826420609
+          }
+        ]
+      },
+      "geometry_holdout": {
+        "success_mean": 0.9775390625,
+        "success_sd": 0.00799350856628169,
+        "duration_mean": 4.987760465592146,
+        "yaw_deg_mean": 27.93299900728147,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.9755859375,
+            "collision": 0.0244140625,
+            "timeout": 0.0,
+            "duration_s": 4.9550781841389835,
+            "yaw_deg": 30.062471973207483,
+            "scan_episode_rate": 0.8828125,
+            "first_visible_s": 1.6901857071909412,
+            "brake_distance_m": 1.6209365396551747
+          },
+          {
+            "n": 1024,
+            "success": 0.970703125,
+            "collision": 0.029296875,
+            "timeout": 0.0,
+            "duration_s": 4.9693359923549,
+            "yaw_deg": 26.389556309522945,
+            "scan_episode_rate": 0.849609375,
+            "first_visible_s": 1.6885941958237707,
+            "brake_distance_m": 1.6191382755166437
+          },
+          {
+            "n": 1024,
+            "success": 0.986328125,
+            "collision": 0.013671875,
+            "timeout": 0.0,
+            "duration_s": 5.038867220282555,
+            "yaw_deg": 27.346968739113986,
+            "scan_episode_rate": 0.755859375,
+            "first_visible_s": 1.690425562414717,
+            "brake_distance_m": 1.6236219151379312
+          }
+        ]
+      },
+      "opaque_by_risk": {
+        "high": {
+          "success_mean": 0.9817708333333334,
+          "yaw_deg_mean": 31.68802198052898,
+          "scan_episode_rate_mean": 1,
+          "seeds": [
+            {
+              "n": 512,
+              "success": 0.98046875,
+              "collision": 0.01953125,
+              "timeout": 0.0,
+              "duration_s": 5.428515773266554,
+              "yaw_deg": 34.573466351365646,
+              "scan_episode_rate": 1,
+              "first_visible_s": 1.6830601402319194,
+              "brake_distance_m": 1.638816698652799
+            },
+            {
+              "n": 512,
+              "success": 0.98046875,
+              "collision": 0.01953125,
+              "timeout": 0.0,
+              "duration_s": 5.511718842200935,
+              "yaw_deg": 30.343235099520054,
+              "scan_episode_rate": 1,
+              "first_visible_s": 1.6825136920142043,
+              "brake_distance_m": 1.6373831639524365
+            },
+            {
+              "n": 512,
+              "success": 0.984375,
+              "collision": 0.015625,
+              "timeout": 0.0,
+              "duration_s": 5.545117323286831,
+              "yaw_deg": 30.147364490701236,
+              "scan_episode_rate": 1,
+              "first_visible_s": 1.6822404675796383,
+              "brake_distance_m": 1.6379173531558344
+            }
+          ]
+        },
+        "low": {
+          "success_mean": 0.9967447916666666,
+          "yaw_deg_mean": 24.354349026599785,
+          "scan_episode_rate_mean": 0.67578125,
+          "seeds": [
+            {
+              "n": 512,
+              "success": 0.99609375,
+              "collision": 0.00390625,
+              "timeout": 0.0,
+              "duration_s": 4.518359377514571,
+              "yaw_deg": 26.06658785142403,
+              "scan_episode_rate": 0.513671875,
+              "first_visible_s": 1.7000000260092996,
+              "brake_distance_m": 1.6254543391141025
+            },
+            {
+              "n": 512,
+              "success": 0.998046875,
+              "collision": 0.001953125,
+              "timeout": 0.0,
+              "duration_s": 4.519921876490116,
+              "yaw_deg": 22.5384110453557,
+              "scan_episode_rate": 1,
+              "first_visible_s": 1.7000000260092996,
+              "brake_distance_m": 1.6254543391141025
+            },
+            {
+              "n": 512,
+              "success": 0.99609375,
+              "collision": 0.00390625,
+              "timeout": 0.0,
+              "duration_s": 4.520312502514571,
+              "yaw_deg": 24.45804818301962,
+              "scan_episode_rate": 0.513671875,
+              "first_visible_s": 1.7000000260092996,
+              "brake_distance_m": 1.6333331267038982
+            }
+          ]
+        }
+      },
+      "opaque_by_context": {
+        "high_present_north": {
+          "n": 180,
+          "success_mean": 0.9907407407407407,
+          "yaw_deg_mean": 33.56639689758016,
+          "scan_episode_rate_mean": 1,
+          "first_visible_s_mean": 1.6703703973028396,
+          "brake_distance_m_mean": 1.647754473597915
+        },
+        "high_present_south": {
+          "n": 186,
+          "success_mean": 0.9587813620071685,
+          "yaw_deg_mean": 34.5806342900981,
+          "scan_episode_rate_mean": 1,
+          "first_visible_s_mean": 1.6944444788399562,
+          "brake_distance_m_mean": 1.628637070296913
+        },
+        "high_empty": {
+          "n": 146,
+          "success_mean": 1.0,
+          "yaw_deg_mean": 25.687108455535355,
+          "scan_episode_rate_mean": 1,
+          "first_visible_s_mean": null,
+          "brake_distance_m_mean": null
+        },
+        "low_present": {
+          "n": 11,
+          "success_mean": 0.8484848484848485,
+          "yaw_deg_mean": 30.814962836636553,
+          "scan_episode_rate_mean": 1,
+          "first_visible_s_mean": 1.7000000260092996,
+          "brake_distance_m_mean": 1.6280806016440343
+        },
+        "low_empty": {
+          "n": 501,
+          "success_mean": 1.0,
+          "yaw_deg_mean": 24.2124992223874,
+          "scan_episode_rate_mean": 0.6686626746506986,
+          "first_visible_s_mean": null,
+          "brake_distance_m_mean": null
+        }
+      }
+    },
+    "grpo": {
+      "opaque": {
+        "success_mean": 0.8304036458333334,
+        "success_sd": 0.11427172279996997,
+        "duration_mean": 4.526139349754279,
+        "yaw_deg_mean": 4.932593618951816,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.70703125,
+            "collision": 0.29296875,
+            "timeout": 0.0,
+            "duration_s": 4.1052734619006515,
+            "yaw_deg": 2.6701082904416444,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.615422917242667,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.8515625,
+            "collision": 0.1484375,
+            "timeout": 0.0,
+            "duration_s": 4.6166015872731805,
+            "yaw_deg": 7.718226916408474,
+            "scan_episode_rate": 0.212890625,
+            "first_visible_s": 1.7366795687141565,
+            "brake_distance_m": 1.446907689696864
+          },
+          {
+            "n": 1024,
+            "success": 0.9326171875,
+            "collision": 0.0673828125,
+            "timeout": 0.0,
+            "duration_s": 4.856543000089005,
+            "yaw_deg": 4.4094456500053285,
+            "scan_episode_rate": 0.00390625,
+            "first_visible_s": 1.6119601631481386,
+            "brake_distance_m": null
+          }
+        ]
+      },
+      "transparent": {
+        "success_mean": 0.8375651041666666,
+        "success_sd": 0.11918197497941327,
+        "duration_mean": 4.568815133301541,
+        "yaw_deg_mean": 6.319881678894427,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.708984375,
+            "collision": 0.291015625,
+            "timeout": 0.0,
+            "duration_s": 4.107128930743784,
+            "yaw_deg": 2.8835213789182346,
+            "scan_episode_rate": 0.001953125,
+            "first_visible_s": 0.910731722087395,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.859375,
+            "collision": 0.140625,
+            "timeout": 0.0,
+            "duration_s": 4.628125027986243,
+            "yaw_deg": 11.054687599982897,
+            "scan_episode_rate": 0.216796875,
+            "first_visible_s": 0.9465649000276591,
+            "brake_distance_m": 1.852638934787951
+          },
+          {
+            "n": 1024,
+            "success": 0.9443359375,
+            "collision": 0.0556640625,
+            "timeout": 0.0,
+            "duration_s": 4.9711914411745965,
+            "yaw_deg": 5.021436057782152,
+            "scan_episode_rate": 0.0341796875,
+            "first_visible_s": 0.7036544964262021,
+            "brake_distance_m": null
+          }
+        ]
+      },
+      "panoramic": {
+        "success_mean": 0.7880859375,
+        "success_sd": 0.07318357029373122,
+        "duration_mean": 5.346777367405593,
+        "yaw_deg_mean": 13.268683319680873,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.7060546875,
+            "collision": 0.2939453125,
+            "timeout": 0.0,
+            "duration_s": 4.162402360700071,
+            "yaw_deg": 3.6312156745215267,
+            "scan_episode_rate": 0.0107421875,
+            "first_visible_s": 0.2803713576942287,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.8115234375,
+            "collision": 0.0,
+            "timeout": 0.1884765625,
+            "duration_s": 5.922949240542948,
+            "yaw_deg": 30.620782650082088,
+            "scan_episode_rate": 0.3681640625,
+            "first_visible_s": 0.2803713576942287,
+            "brake_distance_m": 2.0883329709370932
+          },
+          {
+            "n": 1024,
+            "success": 0.8466796875,
+            "collision": 0.0,
+            "timeout": 0.1533203125,
+            "duration_s": 5.954980500973761,
+            "yaw_deg": 5.5540516344390065,
+            "scan_episode_rate": 0.16796875,
+            "first_visible_s": 0.2803713576942287,
+            "brake_distance_m": null
+          }
+        ]
+      },
+      "no_early": {
+        "success_mean": 0.6526692708333334,
+        "success_sd": 0.002032876952603645,
+        "duration_mean": 3.984798201126978,
+        "yaw_deg_mean": 3.886652805555459,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.6533203125,
+            "collision": 0.3466796875,
+            "timeout": 0.0,
+            "duration_s": 3.984667992219329,
+            "yaw_deg": 2.5466514622365852,
+            "scan_episode_rate": 0,
+            "first_visible_s": 2.7095541862925145,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.650390625,
+            "collision": 0.349609375,
+            "timeout": 0.0,
+            "duration_s": 3.9833008060231805,
+            "yaw_deg": 5.242012735115646,
+            "scan_episode_rate": 0,
+            "first_visible_s": 2.735000019723719,
+            "brake_distance_m": 0.48592149583916916
+          },
+          {
+            "n": 1024,
+            "success": 0.654296875,
+            "collision": 0.345703125,
+            "timeout": 0.0,
+            "duration_s": 3.986425805138424,
+            "yaw_deg": 3.871294219314146,
+            "scan_episode_rate": 0,
+            "first_visible_s": 2.700000047683716,
+            "brake_distance_m": null
+          }
+        ]
+      },
+      "no_side": {
+        "success_mean": 0.7552083333333334,
+        "success_sd": 0.11936587526821968,
+        "duration_mean": 4.27701825570936,
+        "yaw_deg_mean": 4.222910511656354,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.6962890625,
+            "collision": 0.3037109375,
+            "timeout": 0.0,
+            "duration_s": 4.082226589787751,
+            "yaw_deg": 2.665705937118709,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.586734726112716,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.6767578125,
+            "collision": 0.3232421875,
+            "timeout": 0.0,
+            "duration_s": 4.048535178881139,
+            "yaw_deg": 5.668842077451295,
+            "scan_episode_rate": 0.0009765625,
+            "first_visible_s": 1.7426295156972818,
+            "brake_distance_m": 1.5846426714034307
+          },
+          {
+            "n": 1024,
+            "success": 0.892578125,
+            "collision": 0.107421875,
+            "timeout": 0.0,
+            "duration_s": 4.70029299845919,
+            "yaw_deg": 4.33418352039906,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.6119601631481386,
+            "brake_distance_m": null
+          }
+        ]
+      },
+      "fixed_yaw": {
+        "success_mean": 0.8388671875,
+        "success_sd": 0.1082575802164283,
+        "duration_mean": 4.58736981661059,
+        "yaw_deg_mean": 0.0,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.7138671875,
+            "collision": 0.2861328125,
+            "timeout": 0.0,
+            "duration_s": 4.130566428182647,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.5726562812924385,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.900390625,
+            "collision": 0.099609375,
+            "timeout": 0.0,
+            "duration_s": 4.850781277287751,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.5864865181528924,
+            "brake_distance_m": 1.6918015630395562
+          },
+          {
+            "n": 1024,
+            "success": 0.90234375,
+            "collision": 0.09765625,
+            "timeout": 0.0,
+            "duration_s": 4.780761744361371,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.5726562812924385,
+            "brake_distance_m": null
+          }
+        ]
+      },
+      "timing_holdout": {
+        "success_mean": 0.7740885416666666,
+        "success_sd": 0.09738895711577858,
+        "duration_mean": 4.3832682489883155,
+        "yaw_deg_mean": 4.4842980090984295,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.66796875,
+            "collision": 0.33203125,
+            "timeout": 0.0,
+            "duration_s": 4.055371115216985,
+            "yaw_deg": 2.6098993889359594,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.530000021240928,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.794921875,
+            "collision": 0.205078125,
+            "timeout": 0.0,
+            "duration_s": 4.445019545732066,
+            "yaw_deg": 6.66433756870182,
+            "scan_episode_rate": 0.15625,
+            "first_visible_s": 1.7719780409729087,
+            "brake_distance_m": 1.0058888170454237
+          },
+          {
+            "n": 1024,
+            "success": 0.859375,
+            "collision": 0.140625,
+            "timeout": 0.0,
+            "duration_s": 4.649414086015895,
+            "yaw_deg": 4.1786570696575085,
+            "scan_episode_rate": 0.0009765625,
+            "first_visible_s": 1.681775723105279,
+            "brake_distance_m": null
+          }
+        ]
+      },
+      "geometry_holdout": {
+        "success_mean": 0.8193359375,
+        "success_sd": 0.11524678826149493,
+        "duration_mean": 4.504036482423544,
+        "yaw_deg_mean": 6.051071495154995,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.69140625,
+            "collision": 0.30859375,
+            "timeout": 0.0,
+            "duration_s": 4.084570334060118,
+            "yaw_deg": 4.419813225370928,
+            "scan_episode_rate": 0.02734375,
+            "first_visible_s": 1.716666696248231,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.8515625,
+            "collision": 0.1484375,
+            "timeout": 0.0,
+            "duration_s": 4.609667993616313,
+            "yaw_deg": 9.177493336924732,
+            "scan_episode_rate": 0.2744140625,
+            "first_visible_s": 1.7325397126731419,
+            "brake_distance_m": 1.4227998018264771
+          },
+          {
+            "n": 1024,
+            "success": 0.9150390625,
+            "collision": 0.0849609375,
+            "timeout": 0.0,
+            "duration_s": 4.8178711195942014,
+            "yaw_deg": 4.5559079231693245,
+            "scan_episode_rate": 0.00390625,
+            "first_visible_s": 1.6125828082987805,
+            "brake_distance_m": null
+          }
+        ]
+      },
+      "opaque_by_risk": {
+        "high": {
+          "success_mean": 0.6712239583333334,
+          "yaw_deg_mean": 6.380273303084313,
+          "scan_episode_rate_mean": 0.13736979166666666,
+          "seeds": [
+            {
+              "n": 512,
+              "success": 0.431640625,
+              "collision": 0.568359375,
+              "timeout": 0.0,
+              "duration_s": 3.732617234811187,
+              "yaw_deg": 3.106874080564993,
+              "scan_episode_rate": 0,
+              "first_visible_s": 1.6173469704024646,
+              "brake_distance_m": null
+            },
+            {
+              "n": 512,
+              "success": 0.7109375,
+              "collision": 0.2890625,
+              "timeout": 0.0,
+              "duration_s": 4.721093798987567,
+              "yaw_deg": 12.50358163619513,
+              "scan_episode_rate": 0.412109375,
+              "first_visible_s": 1.7408730477567702,
+              "brake_distance_m": 1.446907689696864
+            },
+            {
+              "n": 512,
+              "success": 0.87109375,
+              "collision": 0.12890625,
+              "timeout": 0.0,
+              "duration_s": 5.197460997849703,
+              "yaw_deg": 3.5303641924928164,
+              "scan_episode_rate": 0,
+              "first_visible_s": 1.6102740029766136,
+              "brake_distance_m": null
+            }
+          ]
+        },
+        "low": {
+          "success_mean": 0.9895833333333334,
+          "yaw_deg_mean": 3.4849139348193185,
+          "scan_episode_rate_mean": 0.007161458333333333,
+          "seeds": [
+            {
+              "n": 512,
+              "success": 0.982421875,
+              "collision": 0.017578125,
+              "timeout": 0.0,
+              "duration_s": 4.477929688990116,
+              "yaw_deg": 2.2333425003182965,
+              "scan_episode_rate": 0,
+              "first_visible_s": 1.540000033378601,
+              "brake_distance_m": null
+            },
+            {
+              "n": 512,
+              "success": 0.9921875,
+              "collision": 0.0078125,
+              "timeout": 0.0,
+              "duration_s": 4.5121093755587935,
+              "yaw_deg": 2.9328721966218176,
+              "scan_episode_rate": 0.013671875,
+              "first_visible_s": 1.5857143231800623,
+              "brake_distance_m": null
+            },
+            {
+              "n": 512,
+              "success": 0.994140625,
+              "collision": 0.005859375,
+              "timeout": 0.0,
+              "duration_s": 4.515625002328306,
+              "yaw_deg": 5.288527107517841,
+              "scan_episode_rate": 0.0078125,
+              "first_visible_s": 1.66666669315762,
+              "brake_distance_m": null
+            }
+          ]
+        }
+      },
+      "opaque_by_context": {
+        "high_present_north": {
+          "n": 180,
+          "success_mean": 0.39444444444444443,
+          "yaw_deg_mean": 3.907020699645644,
+          "scan_episode_rate_mean": 0.06481481481481481,
+          "first_visible_s_mean": 1.6644205989881553,
+          "brake_distance_m_mean": 1.9419351931541198
+        },
+        "high_present_south": {
+          "n": 186,
+          "success_mean": 0.6810035842293907,
+          "yaw_deg_mean": 10.38079694624788,
+          "scan_episode_rate_mean": 0.31541218637992835,
+          "first_visible_s_mean": 1.6872640866212085,
+          "brake_distance_m_mean": 1.1058887428707547
+        },
+        "high_empty": {
+          "n": 146,
+          "success_mean": 1.0,
+          "yaw_deg_mean": 4.3329313235674425,
+          "scan_episode_rate_mean": 0,
+          "first_visible_s_mean": null,
+          "brake_distance_m_mean": null
+        },
+        "low_present": {
+          "n": 11,
+          "success_mean": 0.5151515151515151,
+          "yaw_deg_mean": 7.374520051337797,
+          "scan_episode_rate_mean": 0.3333333333333333,
+          "first_visible_s_mean": 1.5974603499054278,
+          "brake_distance_m_mean": null
+        },
+        "low_empty": {
+          "n": 501,
+          "success_mean": 1.0,
+          "yaw_deg_mean": 3.3995134013229045,
+          "scan_episode_rate_mean": 0,
+          "first_visible_s_mean": null,
+          "brake_distance_m_mean": null
+        }
+      }
+    },
+    "gr2po": {
+      "opaque": {
+        "success_mean": 0.916015625,
+        "success_sd": 0.07877536910009035,
+        "duration_mean": 4.8114258131633205,
+        "yaw_deg_mean": 26.384420211295925,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.9658203125,
+            "collision": 0.0341796875,
+            "timeout": 0.0,
+            "duration_s": 4.94892581156455,
+            "yaw_deg": 34.84762539803534,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 1.6824933992456694,
+            "brake_distance_m": 1.6354966195255756
+          },
+          {
+            "n": 1024,
+            "success": 0.8251953125,
+            "collision": 0.1748046875,
+            "timeout": 0.0,
+            "duration_s": 4.568066446343437,
+            "yaw_deg": 22.284201142073936,
+            "scan_episode_rate": 0.6611328125,
+            "first_visible_s": 2.7602787973158036,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.95703125,
+            "collision": 0.04296875,
+            "timeout": 0.0,
+            "duration_s": 4.917285181581974,
+            "yaw_deg": 22.021434093778502,
+            "scan_episode_rate": 0.87890625,
+            "first_visible_s": 1.6824933992456694,
+            "brake_distance_m": 1.6359698733345407
+          }
+        ]
+      },
+      "transparent": {
+        "success_mean": 0.9348958333333334,
+        "success_sd": 0.11276372445109878,
+        "duration_mean": 5.012662794208154,
+        "yaw_deg_mean": 28.254674784996755,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 1.0,
+            "collision": 0.0,
+            "timeout": 0.0,
+            "duration_s": 5.2795898783952,
+            "yaw_deg": 37.50785050086526,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 0.2915119414343758,
+            "brake_distance_m": 2.1005551550123425
+          },
+          {
+            "n": 1024,
+            "success": 0.8046875,
+            "collision": 0.1953125,
+            "timeout": 0.0,
+            "duration_s": 4.521386760985479,
+            "yaw_deg": 21.739176542273448,
+            "scan_episode_rate": 0.646484375,
+            "first_visible_s": 2.3368055999485984,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 1.0,
+            "collision": 0.0,
+            "timeout": 0.0,
+            "duration_s": 5.237011743243784,
+            "yaw_deg": 25.516997311851554,
+            "scan_episode_rate": 0.87890625,
+            "first_visible_s": 0.34323607972114095,
+            "brake_distance_m": 2.1005551550123425
+          }
+        ]
+      },
+      "panoramic": {
+        "success_mean": 0.791015625,
+        "success_sd": 0.18455739455455483,
+        "duration_mean": 5.402018273559709,
+        "yaw_deg_mean": 31.32325799937104,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.72265625,
+            "collision": 0.0,
+            "timeout": 0.27734375,
+            "duration_s": 6.137402357999235,
+            "yaw_deg": 44.382900750218,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 0.2803713576942287,
+            "brake_distance_m": 2.1005551550123425
+          },
+          {
+            "n": 1024,
+            "success": 0.650390625,
+            "collision": 0.349609375,
+            "timeout": 0.0,
+            "duration_s": 4.13203129498288,
+            "yaw_deg": 21.604236052457512,
+            "scan_episode_rate": 0.5947265625,
+            "first_visible_s": 0.2806366097468596,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 1.0,
+            "collision": 0.0,
+            "timeout": 0.0,
+            "duration_s": 5.936621167697012,
+            "yaw_deg": 27.982637195437615,
+            "scan_episode_rate": 0.87890625,
+            "first_visible_s": 0.2803713576942287,
+            "brake_distance_m": 2.1005551550123425
+          }
+        ]
+      },
+      "no_early": {
+        "success_mean": 0.7076822916666666,
+        "success_sd": 0.11447184369468624,
+        "duration_mean": 4.207682316036274,
+        "yaw_deg_mean": 24.537544137263435,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.6396484375,
+            "collision": 0.3603515625,
+            "timeout": 0.0,
+            "duration_s": 3.995019551133737,
+            "yaw_deg": 32.27513287614258,
+            "scan_episode_rate": 0.75,
+            "first_visible_s": 2.7973133877142153,
+            "brake_distance_m": 0.5035733489171128
+          },
+          {
+            "n": 1024,
+            "success": 0.83984375,
+            "collision": 0.16015625,
+            "timeout": 0.0,
+            "duration_s": 4.621582079678774,
+            "yaw_deg": 21.797111750943177,
+            "scan_episode_rate": 0.564453125,
+            "first_visible_s": 3.499650383329058,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.6435546875,
+            "collision": 0.3564453125,
+            "timeout": 0.0,
+            "duration_s": 4.006445317296311,
+            "yaw_deg": 19.540387784704553,
+            "scan_episode_rate": 0.8740234375,
+            "first_visible_s": 2.7970189253489175,
+            "brake_distance_m": 0.5086883348087932
+          }
+        ]
+      },
+      "no_side": {
+        "success_mean": 0.7083333333333334,
+        "success_sd": 0.11474644004823631,
+        "duration_mean": 4.208170602098107,
+        "yaw_deg_mean": 24.61626254713967,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.6435546875,
+            "collision": 0.3564453125,
+            "timeout": 0.0,
+            "duration_s": 3.9973633009940386,
+            "yaw_deg": 32.27948824565143,
+            "scan_episode_rate": 0.75,
+            "first_visible_s": 1.9571428980146135,
+            "brake_distance_m": 1.4758331775665283
+          },
+          {
+            "n": 1024,
+            "success": 0.8408203125,
+            "collision": 0.1591796875,
+            "timeout": 0.0,
+            "duration_s": 4.628710997989401,
+            "yaw_deg": 22.02821630747717,
+            "scan_episode_rate": 0.5986328125,
+            "first_visible_s": 1.8009709073501883,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.640625,
+            "collision": 0.359375,
+            "timeout": 0.0,
+            "duration_s": 3.998437507310882,
+            "yaw_deg": 19.541083088290407,
+            "scan_episode_rate": 0.8740234375,
+            "first_visible_s": 1.9500000476837158,
+            "brake_distance_m": 2.124999523162842
+          }
+        ]
+      },
+      "fixed_yaw": {
+        "success_mean": 0.8395182291666666,
+        "success_sd": 0.0749942353470349,
+        "duration_mean": 4.749869832070544,
+        "yaw_deg_mean": 0.0,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.8837890625,
+            "collision": 0.1162109375,
+            "timeout": 0.0,
+            "duration_s": 5.0186523830052465,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.6489130750946377,
+            "brake_distance_m": 1.6641661956093527
+          },
+          {
+            "n": 1024,
+            "success": 0.7529296875,
+            "collision": 0.2470703125,
+            "timeout": 0.0,
+            "duration_s": 4.4147461478132755,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.826881749976066,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.8818359375,
+            "collision": 0.1181640625,
+            "timeout": 0.0,
+            "duration_s": 4.816210965393111,
+            "yaw_deg": 0.0,
+            "scan_episode_rate": 0,
+            "first_visible_s": 1.6273063047345715,
+            "brake_distance_m": 1.7034952224687088
+          }
+        ]
+      },
+      "timing_holdout": {
+        "success_mean": 0.8274739583333334,
+        "success_sd": 0.11318579850725072,
+        "duration_mean": 4.65820316116636,
+        "yaw_deg_mean": 25.83228212912318,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.90234375,
+            "collision": 0.09765625,
+            "timeout": 0.0,
+            "duration_s": 4.835156278219074,
+            "yaw_deg": 34.20397372372857,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 1.8286472483086016,
+            "brake_distance_m": 1.504705523306242
+          },
+          {
+            "n": 1024,
+            "success": 0.697265625,
+            "collision": 0.302734375,
+            "timeout": 0.0,
+            "duration_s": 4.3744141180068254,
+            "yaw_deg": 21.941243508743728,
+            "scan_episode_rate": 0.6142578125,
+            "first_visible_s": 2.9317757604278136,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.8828125,
+            "collision": 0.1171875,
+            "timeout": 0.0,
+            "duration_s": 4.7650390872731805,
+            "yaw_deg": 21.351629154897235,
+            "scan_episode_rate": 0.87890625,
+            "first_visible_s": 1.8289125006774376,
+            "brake_distance_m": 1.506274661079782
+          }
+        ]
+      },
+      "geometry_holdout": {
+        "success_mean": 0.9065755208333334,
+        "success_sd": 0.07821243479695852,
+        "duration_mean": 4.78981123616298,
+        "yaw_deg_mean": 26.681799818437618,
+        "seeds": [
+          {
+            "n": 1024,
+            "success": 0.9560546875,
+            "collision": 0.0439453125,
+            "timeout": 0.0,
+            "duration_s": 4.92832034570165,
+            "yaw_deg": 34.66086709033007,
+            "scan_episode_rate": 0.7568359375,
+            "first_visible_s": 1.6877984396658778,
+            "brake_distance_m": 1.6178861956609296
+          },
+          {
+            "n": 1024,
+            "success": 0.81640625,
+            "collision": 0.18359375,
+            "timeout": 0.0,
+            "duration_s": 4.5535156740807,
+            "yaw_deg": 23.53428255365284,
+            "scan_episode_rate": 0.6943359375,
+            "first_visible_s": 2.6922262035073325,
+            "brake_distance_m": null
+          },
+          {
+            "n": 1024,
+            "success": 0.947265625,
+            "collision": 0.052734375,
+            "timeout": 0.0,
+            "duration_s": 4.887597688706592,
+            "yaw_deg": 21.85024981132994,
+            "scan_episode_rate": 0.8720703125,
+            "first_visible_s": 1.6875331872970418,
+            "brake_distance_m": 1.6167209181520674
+          }
+        ]
+      },
+      "opaque_by_risk": {
+        "high": {
+          "success_mean": 0.84375,
+          "yaw_deg_mean": 29.763569864379654,
+          "scan_episode_rate_mean": 0.939453125,
+          "seeds": [
+            {
+              "n": 512,
+              "success": 0.935546875,
+              "collision": 0.064453125,
+              "timeout": 0.0,
+              "duration_s": 5.377539121545851,
+              "yaw_deg": 38.010348506112635,
+              "scan_episode_rate": 1,
+              "first_visible_s": 1.6819672437964892,
+              "brake_distance_m": 1.6357984366964122
+            },
+            {
+              "n": 512,
+              "success": 0.671875,
+              "collision": 0.328125,
+              "timeout": 0.0,
+              "duration_s": 4.667578203137964,
+              "yaw_deg": 25.72997903447632,
+              "scan_episode_rate": 0.818359375,
+              "first_visible_s": 2.7725352632327818,
+              "brake_distance_m": null
+            },
+            {
+              "n": 512,
+              "success": 0.923828125,
+              "collision": 0.076171875,
+              "timeout": 0.0,
+              "duration_s": 5.333984423894435,
+              "yaw_deg": 25.550382052550013,
+              "scan_episode_rate": 1,
+              "first_visible_s": 1.6819672437964892,
+              "brake_distance_m": 1.6359698733345407
+            }
+          ]
+        },
+        "low": {
+          "success_mean": 0.98828125,
+          "yaw_deg_mean": 23.0052705582122,
+          "scan_episode_rate_mean": 0.591796875,
+          "seeds": [
+            {
+              "n": 512,
+              "success": 0.99609375,
+              "collision": 0.00390625,
+              "timeout": 0.0,
+              "duration_s": 4.520312501583248,
+              "yaw_deg": 31.68490228995805,
+              "scan_episode_rate": 0.513671875,
+              "first_visible_s": 1.7000000260092996,
+              "brake_distance_m": 1.6254543391141025
+            },
+            {
+              "n": 512,
+              "success": 0.978515625,
+              "collision": 0.021484375,
+              "timeout": 0.0,
+              "duration_s": 4.46855468954891,
+              "yaw_deg": 18.838423249671553,
+              "scan_episode_rate": 0.50390625,
+              "first_visible_s": 1.600000023841858,
+              "brake_distance_m": null
+            },
+            {
+              "n": 512,
+              "success": 0.990234375,
+              "collision": 0.009765625,
+              "timeout": 0.0,
+              "duration_s": 4.500585939269513,
+              "yaw_deg": 18.492486135006992,
+              "scan_episode_rate": 0.7578125,
+              "first_visible_s": 1.7000000260092996,
+              "brake_distance_m": null
+            }
+          ]
+        }
+      },
+      "opaque_by_context": {
+        "high_present_north": {
+          "n": 180,
+          "success_mean": 0.7722222222222223,
+          "yaw_deg_mean": 37.87684029110214,
+          "scan_episode_rate_mean": 1,
+          "first_visible_s_mean": 2.269425587553196,
+          "brake_distance_m_mean": 1.6450755337874094
+        },
+        "high_present_south": {
+          "n": 186,
+          "success_mean": 0.7903225806451613,
+          "yaw_deg_mean": 24.60429845455661,
+          "scan_episode_rate_mean": 0.9354838709677419,
+          "first_visible_s_mean": 1.931182833768988,
+          "brake_distance_m_mean": 1.6269892723329606
+        },
+        "high_empty": {
+          "n": 146,
+          "success_mean": 1.0,
+          "yaw_deg_mean": 26.333678120660743,
+          "scan_episode_rate_mean": 0.8698630136986302,
+          "first_visible_s_mean": null,
+          "brake_distance_m_mean": null
+        },
+        "low_present": {
+          "n": 11,
+          "success_mean": 0.45454545454545453,
+          "yaw_deg_mean": 27.017452196752973,
+          "scan_episode_rate_mean": 0.9393939393939394,
+          "first_visible_s_mean": 1.6666666919534856,
+          "brake_distance_m_mean": 1.6254543391141025
+        },
+        "low_empty": {
+          "n": 501,
+          "success_mean": 1.0,
+          "yaw_deg_mean": 22.917178745789148,
+          "scan_episode_rate_mean": 0.58416500332668,
+          "first_visible_s_mean": null,
+          "brake_distance_m_mean": null
+        }
+      }
+    }
+  },
+  "paired": {
+    "test": {
+      "conditional_scan_minus_forward": {
+        "difference": 0.064453125,
+        "better": 83,
+        "worse": 17,
+        "bootstrap_95pct": [
+          0.0458984375,
+          0.0830078125
+        ]
+      },
+      "conditional_scan_minus_sham": {
+        "difference": 0.076171875,
+        "better": 95,
+        "worse": 17,
+        "bootstrap_95pct": [
+          0.0576171875,
+          0.09475097656250009
+        ]
+      },
+      "conditional_scan_minus_conditional_sham": {
+        "difference": 0.076171875,
+        "better": 95,
+        "worse": 17,
+        "bootstrap_95pct": [
+          0.0576171875,
+          0.09475097656250009
+        ]
+      },
+      "conditional_scan_minus_blind_wait": {
+        "difference": -0.0322265625,
+        "better": 0,
+        "worse": 33,
+        "bootstrap_95pct": [
+          -0.04296875,
+          -0.021484375
+        ]
+      }
+    },
+    "timing_holdout": {
+      "conditional_scan_minus_forward": {
+        "difference": 0.1103515625,
+        "better": 149,
+        "worse": 36,
+        "bootstrap_95pct": [
+          0.0859375,
+          0.1357421875
+        ]
+      },
+      "conditional_scan_minus_sham": {
+        "difference": 0.111328125,
+        "better": 150,
+        "worse": 36,
+        "bootstrap_95pct": [
+          0.08688964843750001,
+          0.13671875
+        ]
+      },
+      "conditional_scan_minus_conditional_sham": {
+        "difference": 0.111328125,
+        "better": 150,
+        "worse": 36,
+        "bootstrap_95pct": [
+          0.08688964843750001,
+          0.13671875
+        ]
+      },
+      "conditional_scan_minus_blind_wait": {
+        "difference": -0.07421875,
+        "better": 13,
+        "worse": 89,
+        "bootstrap_95pct": [
+          -0.09375,
+          -0.0556640625
+        ]
+      }
+    },
+    "geometry_holdout": {
+      "conditional_scan_minus_forward": {
+        "difference": 0.046875,
+        "better": 67,
+        "worse": 19,
+        "bootstrap_95pct": [
+          0.029296875,
+          0.064453125
+        ]
+      },
+      "conditional_scan_minus_sham": {
+        "difference": 0.080078125,
+        "better": 101,
+        "worse": 19,
+        "bootstrap_95pct": [
+          0.060546875,
+          0.1005859375
+        ]
+      },
+      "conditional_scan_minus_conditional_sham": {
+        "difference": 0.080078125,
+        "better": 101,
+        "worse": 19,
+        "bootstrap_95pct": [
+          0.060546875,
+          0.1005859375
+        ]
+      },
+      "conditional_scan_minus_blind_wait": {
+        "difference": -0.0517578125,
+        "better": 0,
+        "worse": 53,
+        "bootstrap_95pct": [
+          -0.0654296875,
+          -0.0390625
+        ]
+      }
+    }
+  }
+}

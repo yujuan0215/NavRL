@@ -1,0 +1,98 @@
+{
+  "test": {
+    "forward": {
+      "success": 0.8408203125,
+      "collision": 0.1591796875,
+      "duration_s": 3.9046875124331564
+    },
+    "scan": {
+      "success": 0.9833984375,
+      "collision": 0.0166015625,
+      "duration_s": 4.5788086168468
+    },
+    "sham": {
+      "success": 0.8408203125,
+      "collision": 0.1591796875,
+      "duration_s": 3.9046875124331564
+    },
+    "conditional_scan": {
+      "success": 0.978515625,
+      "collision": 0.021484375,
+      "duration_s": 4.560351585270837
+    },
+    "conditional_sham": {
+      "success": 0.8408203125,
+      "collision": 0.1591796875,
+      "duration_s": 3.9046875124331564
+    },
+    "blind_wait": {
+      "success": 1.0,
+      "collision": 0.0,
+      "duration_s": 6.202343767974526
+    }
+  },
+  "timing_holdout": {
+    "forward": {
+      "success": 0.9658203125,
+      "collision": 0.0341796875,
+      "duration_s": 4.060742192203179
+    },
+    "scan": {
+      "success": 0.99609375,
+      "collision": 0.00390625,
+      "duration_s": 4.397656260058284
+    },
+    "sham": {
+      "success": 0.9658203125,
+      "collision": 0.0341796875,
+      "duration_s": 4.060742192203179
+    },
+    "conditional_scan": {
+      "success": 0.9951171875,
+      "collision": 0.0048828125,
+      "duration_s": 4.39052735385485
+    },
+    "conditional_sham": {
+      "success": 0.9658203125,
+      "collision": 0.0341796875,
+      "duration_s": 4.060742192203179
+    },
+    "blind_wait": {
+      "success": 1.0,
+      "collision": 0.0,
+      "duration_s": 6.301367215346545
+    }
+  },
+  "geometry_holdout": {
+    "forward": {
+      "success": 0.8388671875,
+      "collision": 0.1611328125,
+      "duration_s": 3.8953125111293048
+    },
+    "scan": {
+      "success": 0.982421875,
+      "collision": 0.017578125,
+      "duration_s": 4.573046895675361
+    },
+    "sham": {
+      "success": 0.8369140625,
+      "collision": 0.1630859375,
+      "duration_s": 3.8875000106636435
+    },
+    "conditional_scan": {
+      "success": 0.9775390625,
+      "collision": 0.0224609375,
+      "duration_s": 4.554589864099398
+    },
+    "conditional_sham": {
+      "success": 0.8369140625,
+      "collision": 0.1630859375,
+      "duration_s": 3.8875000106636435
+    },
+    "blind_wait": {
+      "success": 1.0,
+      "collision": 0.0,
+      "duration_s": 6.2001953311264515
+    }
+  }
+}

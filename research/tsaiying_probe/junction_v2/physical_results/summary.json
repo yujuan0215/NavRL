@@ -1,0 +1,32 @@
+{
+  "forward": {
+    "success": 6,
+    "collision": 6,
+    "timeout": 0
+  },
+  "scan": {
+    "success": 12,
+    "collision": 0,
+    "timeout": 0
+  },
+  "sham": {
+    "success": 5,
+    "collision": 7,
+    "timeout": 0
+  },
+  "conditional_scan": {
+    "success": 11,
+    "collision": 1,
+    "timeout": 0
+  },
+  "learned_gate": {
+    "success": 11,
+    "collision": 1,
+    "timeout": 0
+  },
+  "blind_wait": {
+    "success": 10,
+    "collision": 2,
+    "timeout": 0
+  }
+}

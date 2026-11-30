@@ -1,0 +1,68 @@
+{
+  "forward": {
+    "n": 12,
+    "success": 6,
+    "collision": 6,
+    "mean_episode_duration_s": 3.4260752688172045,
+    "mean_success_duration_s": 3.903225806451613,
+    "first_visible_s": null,
+    "first_brake_s": null,
+    "detected_episodes": 0,
+    "braked_episodes": 0
+  },
+  "scan": {
+    "n": 12,
+    "success": 12,
+    "collision": 0,
+    "mean_episode_duration_s": 5.614247311827957,
+    "mean_success_duration_s": 5.614247311827957,
+    "first_visible_s": 1.400921658986175,
+    "first_brake_s": 1.400921658986175,
+    "detected_episodes": 7,
+    "braked_episodes": 7
+  },
+  "sham": {
+    "n": 12,
+    "success": 5,
+    "collision": 7,
+    "mean_episode_duration_s": 3.40994623655914,
+    "mean_success_duration_s": 3.903225806451613,
+    "first_visible_s": 2.064516129032258,
+    "first_brake_s": 2.064516129032258,
+    "detected_episodes": 7,
+    "braked_episodes": 7
+  },
+  "conditional_scan": {
+    "n": 12,
+    "success": 11,
+    "collision": 1,
+    "mean_episode_duration_s": 5.294354838709677,
+    "mean_success_duration_s": 5.508797653958944,
+    "first_visible_s": 1.3978494623655915,
+    "first_brake_s": 1.3978494623655915,
+    "detected_episodes": 6,
+    "braked_episodes": 6
+  },
+  "learned_gate": {
+    "n": 12,
+    "success": 11,
+    "collision": 1,
+    "mean_episode_duration_s": 5.294354838709677,
+    "mean_success_duration_s": 5.508797653958944,
+    "first_visible_s": 1.3978494623655915,
+    "first_brake_s": 1.3978494623655915,
+    "detected_episodes": 6,
+    "braked_episodes": 6
+  },
+  "blind_wait": {
+    "n": 12,
+    "success": 10,
+    "collision": 2,
+    "mean_episode_duration_s": 5.626344086021506,
+    "mean_success_duration_s": 5.903225806451613,
+    "first_visible_s": 2.258064516129032,
+    "first_brake_s": 0.0,
+    "detected_episodes": 7,
+    "braked_episodes": 12
+  }
+}

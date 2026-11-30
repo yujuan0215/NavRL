@@ -1,0 +1,198 @@
+{
+  "test": {
+    "forward": {
+      "success": 0.9033203125,
+      "collision": 0.0966796875,
+      "duration_s": 5.0759765927214175,
+      "high_success": 0.81640625,
+      "low_success": 0.990234375,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    },
+    "scan": {
+      "success": 0.97265625,
+      "collision": 0.02734375,
+      "duration_s": 5.415039096958935,
+      "high_success": 0.9453125,
+      "low_success": 1.0,
+      "high_yaw": 0.19923616177402437,
+      "low_yaw": 0.16660431286436506
+    },
+    "sham": {
+      "success": 0.8916015625,
+      "collision": 0.1083984375,
+      "duration_s": 5.033203154336661,
+      "high_success": 0.79296875,
+      "low_success": 0.990234375,
+      "high_yaw": 0.17571152152959257,
+      "low_yaw": 0.16558147413888946
+    },
+    "conditional_scan": {
+      "success": 0.9677734375,
+      "collision": 0.0322265625,
+      "duration_s": 5.395703159738332,
+      "high_success": 0.9453125,
+      "low_success": 0.990234375,
+      "high_yaw": 0.19923616177402437,
+      "low_yaw": 0.0
+    },
+    "conditional_sham": {
+      "success": 0.8916015625,
+      "collision": 0.1083984375,
+      "duration_s": 5.033203154336661,
+      "high_success": 0.79296875,
+      "low_success": 0.990234375,
+      "high_yaw": 0.17571152152959257,
+      "low_yaw": 0.0
+    },
+    "slow": {
+      "success": 0.8720703125,
+      "collision": 0.00390625,
+      "duration_s": 7.351953104604036,
+      "high_success": 0.751953125,
+      "low_success": 0.9921875,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    },
+    "blind_wait": {
+      "success": 1.0,
+      "collision": 0.0,
+      "duration_s": 6.5,
+      "high_success": 1.0,
+      "low_success": 1.0,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    }
+  },
+  "timing_holdout": {
+    "forward": {
+      "success": 0.802734375,
+      "collision": 0.197265625,
+      "duration_s": 4.6953125291038305,
+      "high_success": 0.623046875,
+      "low_success": 0.982421875,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    },
+    "scan": {
+      "success": 0.9208984375,
+      "collision": 0.0791015625,
+      "duration_s": 5.257714878069237,
+      "high_success": 0.84375,
+      "low_success": 0.998046875,
+      "high_yaw": 0.20137863740092143,
+      "low_yaw": 0.1670545132656116
+    },
+    "sham": {
+      "success": 0.8017578125,
+      "collision": 0.1982421875,
+      "duration_s": 4.691601591417566,
+      "high_success": 0.62109375,
+      "low_success": 0.982421875,
+      "high_yaw": 0.166588654887164,
+      "low_yaw": 0.16537735558813438
+    },
+    "conditional_scan": {
+      "success": 0.9130859375,
+      "collision": 0.0869140625,
+      "duration_s": 5.227148471632972,
+      "high_success": 0.84375,
+      "low_success": 0.982421875,
+      "high_yaw": 0.20137863740092143,
+      "low_yaw": 0.0
+    },
+    "conditional_sham": {
+      "success": 0.8017578125,
+      "collision": 0.1982421875,
+      "duration_s": 4.691601591417566,
+      "high_success": 0.62109375,
+      "low_success": 0.982421875,
+      "high_yaw": 0.166588654887164,
+      "low_yaw": 0.0
+    },
+    "slow": {
+      "success": 0.845703125,
+      "collision": 0.0107421875,
+      "duration_s": 7.247460909886286,
+      "high_success": 0.69921875,
+      "low_success": 0.9921875,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    },
+    "blind_wait": {
+      "success": 0.9873046875,
+      "collision": 0.0,
+      "duration_s": 6.5340820318087935,
+      "high_success": 0.974609375,
+      "low_success": 1.0,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    }
+  },
+  "geometry_holdout": {
+    "forward": {
+      "success": 0.9013671875,
+      "collision": 0.0986328125,
+      "duration_s": 5.062500031432137,
+      "high_success": 0.8125,
+      "low_success": 0.990234375,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    },
+    "scan": {
+      "success": 0.9521484375,
+      "collision": 0.0478515625,
+      "duration_s": 5.3289062846452,
+      "high_success": 0.90625,
+      "low_success": 0.998046875,
+      "high_yaw": 0.19798778866243083,
+      "low_yaw": 0.16643049707636237
+    },
+    "sham": {
+      "success": 0.8681640625,
+      "collision": 0.1318359375,
+      "duration_s": 4.935058624716476,
+      "high_success": 0.74609375,
+      "low_success": 0.990234375,
+      "high_yaw": 0.17291821505932603,
+      "low_yaw": 0.1654750638117548
+    },
+    "conditional_scan": {
+      "success": 0.9482421875,
+      "collision": 0.0517578125,
+      "duration_s": 5.313183628721163,
+      "high_success": 0.90625,
+      "low_success": 0.990234375,
+      "high_yaw": 0.19798778866243083,
+      "low_yaw": 0.0
+    },
+    "conditional_sham": {
+      "success": 0.8681640625,
+      "collision": 0.1318359375,
+      "duration_s": 4.935058624716476,
+      "high_success": 0.74609375,
+      "low_success": 0.990234375,
+      "high_yaw": 0.17291821505932603,
+      "low_yaw": 0.0
+    },
+    "slow": {
+      "success": 0.8818359375,
+      "collision": 0.00390625,
+      "duration_s": 7.345898415427655,
+      "high_success": 0.771484375,
+      "low_success": 0.9921875,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    },
+    "blind_wait": {
+      "success": 1.0,
+      "collision": 0.0,
+      "duration_s": 6.506054688245058,
+      "high_success": 1.0,
+      "low_success": 1.0,
+      "high_yaw": 0.0,
+      "low_yaw": 0.0
+    }
+  },
+  "layout_sha256": "b6624d8f464b07ca07ecb8501cb544a875505f715f6b8a18ea77592aa08b427f"
+}
