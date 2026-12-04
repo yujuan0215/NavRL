@@ -1,5 +1,7 @@
 # Tsaiying active observation experiments (2026-11-29)
 
+**2026-12-04 physics dependency update:** Before running on another machine, read [the thrust fix and reproduction steps](PHYSICS_DEPENDENCY_FIX.md). Both the repository OmniDrones source and Isaac Sim 5.1 overlay now match the 5060 server thrust implementation.
+
 This branch starts from `research/rq1-active-obs`. The files here are independent experiments by Tsaiying, not changes to the teammate’s 2D simulator. They do not prove learned active observation.
 
 - [`active_probe/`](active_probe/README.md): 2D single-shelf kinematic PPO/GRU comparison, visibility adapter, Isaac raycast and minimal NavRL physics smoke. The 3-seed PPO comparison is **2D only**. `results/eval_traces.tar.gz` contains the original paired evaluation traces; extract inside `active_probe/results/` to run `verify_results.py` and redraw videos.

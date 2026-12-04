@@ -159,6 +159,15 @@ class MultirotorBase(RobotBase):
         self.forces = torch.zeros(*self.shape, 3, device=self.device)
 
         self.pos, self.rot = self.get_world_poses(True)
+        rotor_pos_init, _ = self.rotors_view.get_world_poses()
+        base_pos_init, base_rot_init = self.base_link.get_world_poses()
+        base_rot_expanded = base_rot_init.unsqueeze(-2).expand(
+            *self.shape, self.num_rotors, 4
+        )
+        self.rotor_offsets = quat_rotate_inverse(
+            base_rot_expanded.flatten(end_dim=-2),
+            (rotor_pos_init - base_pos_init.unsqueeze(-2)).flatten(end_dim=-2),
+        ).unflatten(0, (*self.shape, self.num_rotors))
         self.throttle_difference = torch.zeros(self.throttle.shape[:-1], device=self.device)
         self.heading = torch.zeros(*self.shape, 3, device=self.device)
         self.up = torch.zeros(*self.shape, 3, device=self.device)
@@ -255,11 +264,24 @@ class MultirotorBase(RobotBase):
         last_throttle = self.throttle.clone()
         thrusts, moments = functional_call(self.rotors, self.rotor_params, (rotor_cmds,))
 
-        rotor_pos, rotor_rot = self.rotors_view.get_world_poses()
-        torque_axis = quat_axis(rotor_rot.flatten(end_dim=-2), axis=2).unflatten(0, (*self.shape, self.num_rotors))
+        body_rot_expanded = self.rot.unsqueeze(-2).expand(
+            *self.shape, self.num_rotors, 4
+        )
+        body_z_axis = quat_axis(self.rot.flatten(end_dim=-2), axis=2)
+        torque_axis = body_z_axis.unflatten(0, self.shape).unsqueeze(-2).expand(
+            *self.shape, self.num_rotors, 3
+        )
 
         self.thrusts[..., 2] = thrusts
-        self.torques[:] = (moments.unsqueeze(-1) * torque_axis).sum(-2)
+        world_thrusts = quat_rotate(
+            body_rot_expanded.flatten(end_dim=-2), self.thrusts.flatten(end_dim=-2)
+        ).unflatten(0, (*self.shape, self.num_rotors))
+        thrust_levers = quat_rotate(
+            body_rot_expanded.flatten(end_dim=-2), self.rotor_offsets.flatten(end_dim=-2)
+        ).unflatten(0, (*self.shape, self.num_rotors))
+        thrust_force = world_thrusts.sum(-2)
+        thrust_moments = torch.cross(thrust_levers, world_thrusts, dim=-1).sum(-2)
+        self.torques[:] = (moments.unsqueeze(-1) * torque_axis).sum(-2) + thrust_moments
         # TODO@btx0424: general rotating rotor
         if self.is_articulation and self.rotor_joint_indices is not None:
             rot_vel = (self.throttle * self.directions * self.MAX_ROT_VEL)
@@ -268,6 +290,7 @@ class MultirotorBase(RobotBase):
                 joint_indices=self.rotor_joint_indices
             )
         self.forces.zero_()
+        self.forces[:] += thrust_force
         # TODO: global downwash
         if self.n > 1:
             self.forces[:] += vmap(self.downwash)(
@@ -278,10 +301,6 @@ class MultirotorBase(RobotBase):
             ).sum(-2)
         self.forces[:] += (self.drag_coef * self.masses) * self.vel[..., :3]
 
-        self.rotors_view.apply_forces_and_torques_at_pos(
-            self.thrusts.reshape(-1, 3), 
-            is_global=False
-        )
         self.base_link.apply_forces_and_torques_at_pos(
             self.forces.reshape(-1, 3), 
             self.torques.reshape(-1, 3), 
