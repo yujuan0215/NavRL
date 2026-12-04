@@ -61,6 +61,34 @@ python random-navigation.py
 python multi-robot-navigation.py
 ```
 
+## Shared warehouse benchmark quick start
+
+The group's original Isaac Sim 5.1 Docker image is the recommended runtime for headless benchmark validation. The complete suite passed on the RTX 5070 Ti with NVIDIA driver `580.178.04`. From an administrator terminal, use the imported image and run:
+
+```bash
+sudo bash scripts/validate_docker_benchmark_admin.sh
+```
+
+For a new host, follow the [Docker setup and image import runbook](docs/DOCKER_VALIDATION_RUNBOOK.md). The Docker GUI and shared-account self-service remain unverified. The commands below use the optional native runtime for direct controller development and evaluation. See the [verification report](docs/VERIFICATION_REPORT.md) for its simulator status.
+
+Run setup from the checkout as the account that will own the runtime. On the shared lab machine, use the `rpl_guest` SSH login. Set `NAVRL_SHARED_GROUP=rpl_shared` for setup on the shared lab machine. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for that account first. Review and accept the Isaac Sim license when prompted.
+
+```bash
+WORKSPACE="$(dirname "$PWD")"
+RUNTIME="$WORKSPACE/runtimes/navrl-isaac51"
+bash scripts/setup_benchmark_env.sh --workspace "$WORKSPACE" --runtime "$RUNTIME"
+source "$RUNTIME/.venv/bin/activate"
+bash scripts/navrl_benchmark.sh check
+bash scripts/navrl_benchmark.sh smoke --headless
+bash scripts/navrl_benchmark.sh smoke --gui
+bash scripts/navrl_benchmark.sh eval --method reactive_dwa --output-dir "$WORKSPACE/runs/dwa-pilot"
+bash scripts/navrl_benchmark.sh smoke --method examples.benchmark_controller:create
+bash scripts/navrl_benchmark.sh eval --method examples.benchmark_controller:create \
+  --output-dir "$WORKSPACE/runs/example-pilot"
+```
+
+Run the GUI command from an authorized graphical session. An alternative to activation is `bash scripts/navrl_benchmark.sh --runtime "$RUNTIME" check`. See the [benchmark specification](docs/BENCHMARK_SPEC.md), [integration guide](docs/INTEGRATION_GUIDE.md), and [verification report](docs/VERIFICATION_REPORT.md).
+
 ## I. Training in NVIDIA Isaac Sim
 This section provides the steps for training your own RL agent with the NavRL framework in Isaac Sim. **If you are not interested in training the agent yourself, feel free to skip this section and jump straight to the deployment section.**
 

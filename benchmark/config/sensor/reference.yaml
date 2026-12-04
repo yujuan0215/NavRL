@@ -1,0 +1,5 @@
+max_range: 4.0
+horizontal: [-80, 80, 10]
+vertical: [-10, 0, 10, 20]
+condition: opaque
+slots: 5

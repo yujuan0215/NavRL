@@ -1,0 +1,12 @@
+defaults:
+  - sensor: reference
+  - scenario: reference
+  - simulation: reference
+  - limits: reference
+  - rule: reference
+  - evaluation: reference
+  - information: reference
+  - _self_
+
+protocol: canonical
+method: {}
