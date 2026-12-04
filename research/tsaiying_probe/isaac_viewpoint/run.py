@@ -13,6 +13,7 @@ BASE = Path('/workspace/warehouse-probe-20261129')
 SHARED = Path('/workspace/shared-scene-settings-20261129/warehouse')
 parser = argparse.ArgumentParser()
 parser.add_argument('mode', choices=('train', 'eval'))
+parser.add_argument('--method', choices=('ppo','grpo','gr2po'), default='ppo')
 parser.add_argument('--seed', type=int, default=0)
 parser.add_argument('--frames', type=int, default=196608)
 parser.add_argument('--envs', type=int, default=16)
@@ -39,6 +40,7 @@ def bind(name, path):
 
 
 def main():
+    import subprocess
     import torch
     from hydra import compose, initialize_config_dir
     from omegaconf import OmegaConf
@@ -101,6 +103,43 @@ def main():
                 velocity, td['agents','observation','direction']).reshape_as(velocity)[..., :2], action[..., 2:] * .5), dim=-1)
             return td
 
+        def train(self, batch):
+            if args.method == 'ppo':
+                return super().train(batch)
+            reward = batch["next", "agents", "reward"]
+            ended = batch["next", "done"]
+            assert reward.shape[:2] == (args.envs, cfg.algo.training_frame_num), reward.shape
+            signal = reward
+            if args.method == 'gr2po':
+                signal = torch.empty_like(reward)
+                future = torch.zeros_like(reward[:, 0])
+                for t in reversed(range(reward.shape[1])):
+                    future = reward[:, t] + .99 * future * (~ended[:, t])
+                    signal[:, t] = future
+            advantages = (signal - signal.mean(dim=0, keepdim=True)) / signal.std(
+                dim=0, keepdim=True, unbiased=True).clamp_min(1e-6)
+            batch["adv"] = advantages.clamp(-5., 5.)
+            losses = []
+            for _ in range(self.cfg.training_epoch_num):
+                for mini in utils.make_batch(batch, self.cfg.num_minibatches):
+                    self.feature_extractor(mini)
+                    dist = self.actor.get_dist(mini)
+                    log_ratio = dist.log_prob(mini["agents", "action_normalized"]) - mini["sample_log_prob"]
+                    ratio = log_ratio.exp().reshape_as(mini["adv"])
+                    adv = mini["adv"]
+                    clip = self.cfg.actor.clip_ratio
+                    objective = torch.minimum(ratio * adv, ratio.clamp(1-clip, 1+clip) * adv)
+                    loss = -objective.mean() - self.cfg.entropy_loss_coefficient * dist.entropy().mean()
+                    self.feature_extractor_optim.zero_grad()
+                    self.actor_optim.zero_grad()
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(self.feature_extractor.parameters(), 5.)
+                    torch.nn.utils.clip_grad_norm_(self.actor.parameters(), 5.)
+                    self.feature_extractor_optim.step()
+                    self.actor_optim.step()
+                    losses.append(loss.detach())
+            return {"actor_loss": torch.stack(losses).mean().item()}
+
     torch.manual_seed(args.seed)
     torch.set_num_threads(1)
     with initialize_config_dir(config_dir=str(BASE/'snapshot/cfg'), version_base=None):
@@ -113,6 +152,7 @@ def main():
     cfg.env.num_envs = args.envs if args.mode == 'train' else 1
     cfg.env.max_episode_length = 768 if args.intersection else layout.MAX_STEPS
     cfg.viewpoint_intersection = args.intersection
+    cfg.viewpoint_method = args.method
     cfg.env_dyn.num_obstacles = 5
     cfg.algo.feature_extractor.dyn_obs_num = 5
     cfg.algo.training_frame_num = 64
@@ -220,6 +260,9 @@ def main():
                 csv_writer.writeheader()
                 csv_writer.writerows(rows)
             print('EVAL', json.dumps(row), flush=True)
+
+    if set(args.conditions) == {'opaque','no_side','fixed_yaw'}:
+        subprocess.run([sys.executable, str(ROOT/'summarize.py'), str(args.out)], check=True)
 
 
 try:

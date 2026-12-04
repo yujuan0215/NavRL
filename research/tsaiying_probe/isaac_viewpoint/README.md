@@ -32,3 +32,14 @@ For the focused intersection, use the same map at x=-2 m. Four other movers are 
 /isaac-sim/python.sh run.py eval --intersection --out intersection_paired --checkpoint intersection/policy.pt
 python summarize.py intersection_paired
 ```
+
+## Detached comparison batch
+
+`remote_batch.sh` runs on the 5060 host in
+`/home/r14922114/Desktop/isaacsim-workspace/isaac-viewpoint-batch-20261204`.
+It uses `flock` to keep duplicate queues from running on the same GPU.
+Launch with `nohup bash remote_batch.sh </dev/null > supervisor.log 2>&1 &`.
+`status.tsv` tracks every job. The individual simulator logs are under `logs/`.
+Each completed paired evaluation writes `episodes.csv` and `summary.json`.
+
+`cases.txt` fixes 24 new scenario seeds shared by all evaluations. The queue first tests the previous PPO checkpoints on both scenes. The new comparison starts all three methods from random weights, using 262,144 transitions per method, scene, and seed. GRPO uses immediate reward standardized across the 16 environments at each rollout timestep. GR2PO uses the same grouping with discounted returns over the rollout, truncating at episode ends. Both use the same clipped actor objective and omit critic updates. These are local implementations of the group-relative objectives. Parallel trajectories share the exogenous obstacle process and may be at different points within their episodes.
