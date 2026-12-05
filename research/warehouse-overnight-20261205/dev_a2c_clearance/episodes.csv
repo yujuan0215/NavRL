@@ -1,0 +1,7 @@
+replans,plan_found,condition,case,duration_s,first_visible_s,first_brake_s,first_crossing_visible_s,brake_speed_mps,path_length_m,moving_collision,shelf_collision,boundary_failure,success,collision,timeout
+0,,opaque,45101,9.5,0.0,,,,2.0832912921905518,0,1,0,0,1,0
+0,,opaque,45102,9.14516129032258,,,,,2.107177972793579,0,1,0,0,1,0
+0,,opaque,45103,9.5,0.0,,,,2.0839426517486572,0,1,0,0,1,0
+0,,opaque,45104,9.306451612903226,0.0,,,,2.1026692390441895,0,1,0,0,1,0
+0,,opaque,45105,9.483870967741936,0.0,,,,2.0820987224578857,0,1,0,0,1,0
+0,,opaque,45106,9.14516129032258,,,,,2.1100895404815674,0,1,0,0,1,0
