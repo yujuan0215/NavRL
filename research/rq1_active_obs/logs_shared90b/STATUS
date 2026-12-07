@@ -1,0 +1,5 @@
+2026-12-07 18:00:05 waiting for 90-degree batch + eval
+2026-12-07 20:27:05 batch B start
+2026-12-07 22:20:43 batch B training done: 18 aids + extra seeds
+2026-12-07 22:20:56 batch B eval done
+2026-12-07 22:21:42 ALLDONE (no_look eval done)

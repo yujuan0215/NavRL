@@ -1,0 +1,12 @@
+{"scene": "sh_base", "rule": "blind", "success": 0.60107421875, "coll_dyn": 0.39892578125, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 11.800000190734863}
+{"scene": "sh_base", "rule": "react", "success": 0.99560546875, "coll_dyn": 0.00439453125, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 13.114860534667969}
+{"scene": "sh_base", "rule": "react_slow", "success": 0.8740234375, "coll_dyn": 0.00244140625, "coll_stat": 0.0, "timeout": 0.12353515625, "t_goal": 21.18229103088379}
+{"scene": "sh_base", "rule": "oracle", "success": 0.9990234375, "coll_dyn": 0.0009765625, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 13.132991790771484}
+{"scene": "sh_corner", "rule": "blind", "success": 0.2646484375, "coll_dyn": 0.7353515625, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 11.800000190734863}
+{"scene": "sh_corner", "rule": "react", "success": 0.99609375, "coll_dyn": 0.00390625, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 14.053874015808105}
+{"scene": "sh_corner", "rule": "react_slow", "success": 0.92578125, "coll_dyn": 0.001953125, "coll_stat": 0.0, "timeout": 0.072265625, "t_goal": 20.813764572143555}
+{"scene": "sh_corner", "rule": "oracle", "success": 0.99951171875, "coll_dyn": 0.00048828125, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 14.072105407714844}
+{"scene": "sh_transp", "rule": "blind", "success": 0.60107421875, "coll_dyn": 0.39892578125, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 11.800000190734863}
+{"scene": "sh_transp", "rule": "react", "success": 0.99853515625, "coll_dyn": 0.00146484375, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 13.127236366271973}
+{"scene": "sh_transp", "rule": "react_slow", "success": 0.85498046875, "coll_dyn": 0.00146484375, "coll_stat": 0.0, "timeout": 0.1435546875, "t_goal": 21.387378692626953}
+{"scene": "sh_transp", "rule": "oracle", "success": 0.9990234375, "coll_dyn": 0.0009765625, "coll_stat": 0.0, "timeout": 0.0, "t_goal": 13.132991790771484}

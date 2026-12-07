@@ -1,0 +1,100 @@
+"""Rule-based baselines on the shared warehouse scene: does *actively obtained* early information have value?
+
+blind    : fly straight to the goal, ignore obstacles
+react    : stop when a currently visible obstacle is predicted to come within the safety margin (3 s);
+           never stop inside an obstacle lane (commit once in the crossing band)
+react_mem: react + remembers every obstacle seen in the last 3 s (extrapolates its motion)
+peek     : react_mem + at every junction creep past the shelf edge, stop just before the obstacle lane,
+           look left then right (head turn), and cross only when the remembered tracks are clear
+           (like a person at a blind corner)
+sham_peek: identical motion and head turns as peek, but the views gained while looking sideways are discarded
+oracle   : react using ground truth of every obstacle within 4 m (as if all shelves were see-through)
+Paired episodes (same seed). Heading toward the goal except while peeking.
+"""
+import json, sys
+import torch
+from train import CONDITIONS, make_env
+from shared_env import JUNCTIONS_X
+
+RULES = ("blind", "react", "react_mem", "peek", "sham_peek", "oracle")
+
+
+@torch.no_grad()
+def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, **kw):
+    env = make_env(CONDITIONS[scene], n, device, seed, auto_reset=False, **kw)
+    cruise = 0.92 * env.vmax
+    K = env.K
+    active = torch.ones(n, dtype=torch.bool, device=device)
+    out = {k: torch.zeros(n, dtype=torch.bool, device=device) for k in ("success", "coll_dyn", "coll_stat", "timeout")}
+    t_end = torch.zeros(n, device=device)
+    tt = torch.arange(0, int(horizon / 0.1) + 1, device=device).float() * 0.1
+    jx = torch.tensor(JUNCTIONS_X, device=device)
+    m_pos = torch.zeros(n, K, 2, device=device); m_vel = torch.zeros(n, K, 2, device=device)
+    m_age = torch.full((n, K), 99.0, device=device)
+    looked = torch.zeros(n, 2, dtype=torch.long, device=device)      # per junction: 0, 1 (left done), 2 (both)
+    look_steps = torch.zeros(n, device=device)
+    for _ in range(env.max_steps):
+        # ---- perception -> memory
+        vis = env._visibility()
+        if rule == "sham_peek":
+            vis = vis & ~(env.yaw.abs() > 0.6)[:, None]                  # sideways views are thrown away
+        if rule == "oracle":
+            vis = (env.o_pos - env.pos[:, None, :]).norm(dim=-1) <= 4.0
+        m_pos = torch.where(vis[..., None], env.o_pos, m_pos)
+        m_vel = torch.where(vis[..., None], env.o_vel, m_vel)
+        m_age = torch.where(vis, torch.zeros_like(m_age), m_age + env.dt)
+        mem = mem_s if rule in ("react_mem", "peek", "sham_peek") else 0.0
+        known = m_age <= mem + 1e-6
+        # ---- nominal velocity along the central aisle
+        gd = env.goal - env.pos
+        v = gd / gd.norm(dim=-1, keepdim=True).clamp(min=1e-6) * cruise
+        v[:, 1] = v[:, 1] + (-1.0 * env.pos[:, 1]).clamp(-0.5, 0.5)
+        before = jx[None] - env.pos[:, 0:1]                                # (n,2) distance to junction centre
+        inside = (before.abs() < 0.55).any(-1)                             # in an obstacle lane band
+        yaw_t = torch.zeros_like(env.yaw)
+        hold = torch.zeros(n, dtype=torch.bool, device=device)
+        if rule in ("peek", "sham_peek"):
+            at_mouth = (before > 0.55) & (before < 0.85)
+            tgt = torch.where(looked == 0, 1.3, -1.3)
+            reached = (env.yaw[:, None] - tgt).abs() < 0.15
+            looked = torch.where(at_mouth & (looked < 2) & reached, looked + 1, looked)
+            need = at_mouth & (looked < 2)
+            hold = need.any(-1)
+            yaw_t = torch.where(hold, (tgt * need.float()).sum(-1), yaw_t)
+            look_steps = look_steps + hold.float()
+            # brake smoothly so the drone actually comes to rest at the peek point (stop distance ~0.45 m)
+            pending = (before > 0.55) & (before < 3.0) & (looked < 2)
+            vx_cap = torch.where(pending, (1.2 * (before - 0.7)).clamp(min=0.0), torch.full_like(before, 9.0)).min(-1).values
+            v[:, 0] = torch.minimum(v[:, 0], vx_cap)
+        if rule != "blind":
+            p = env.pos[:, None, None, :] + v[:, None, None, :] * tt[None, None, :, None]
+            o = (m_pos + m_vel * m_age[..., None])[:, :, None, :] + m_vel[:, :, None, :] * tt[None, None, :, None]
+            close = ((p - o).norm(dim=-1).min(-1).values < env.r_ego + env.r_dyn + 0.35) & known
+            stop = (close.any(-1) & ~inside) | hold
+            v = torch.where(stop[:, None], torch.zeros_like(v), v)
+        a = torch.zeros(n, 3, device=device)
+        a[:, :2] = (v / env.vmax).clamp(-1, 1)
+        a[:, 2] = (-(env.yaw - yaw_t) * 2).clamp(-1, 1)
+        _, _, done, info = env.step(a)
+        for k in out:
+            out[k] |= info[k] & active
+        t_end = torch.where(active & done, info["t"].float() * env.dt, t_end)
+        active &= ~done
+        if not active.any():
+            break
+    s = out["success"]
+    return dict(scene=scene, rule=rule, **{k: v.float().mean().item() for k, v in out.items()},
+                t_goal=t_end[s].mean().item() if s.any() else float("nan"), look_s=(look_steps * env.dt).mean().item())
+
+
+if __name__ == "__main__":
+    scenes = sys.argv[1].split(",") if len(sys.argv) > 1 else ["sh_base", "sh_corner"]
+    rows = []
+    for sc in scenes:
+        for rule in RULES:
+            r = run(sc, rule); rows.append(r)
+            print(f"{sc:10s} {rule:10s} succ {r['success']:.3f} dyn {r['coll_dyn']:.3f} stat {r['coll_stat']:.3f} "
+                  f"timeout {r['timeout']:.3f} t {r['t_goal']:.2f}s", flush=True)
+    with open("results_rules_shared.jsonl", "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")

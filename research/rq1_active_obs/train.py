@@ -11,6 +11,7 @@ import argparse, json, os, time
 import torch
 import torch.nn as nn
 from warehouse_env import WarehouseEnv
+from shared_env import SharedWarehouseEnv
 
 CONDITIONS = {
     "oracle_ff":   dict(obs_mode="oracle", recurrent=False, r_obs=0.0, fov=90.0),
@@ -34,6 +35,32 @@ CONDITIONS = {
     "oracle_gru_sort": dict(obs_mode="oracle",     recurrent=True,  r_obs=0.0, fov=90.0, sort=True),
     "mask_gru_sort":   dict(obs_mode="mask",       recurrent=True,  r_obs=0.0, fov=90.0, sort=True),
 }
+
+# ---- 2026-12: shared warehouse scene (unified FOV 160 deg / 4 m / 12-shelf map), 2 x 2 x 3 design
+# scene factor (one at a time vs the shared base) x observation reward (none / peek-route 0.1)
+_SH = dict(env="shared", obs_mode="mask", recurrent=True, r_obs=0.0, fov=160.0)
+_SCENES = {"base": {}, "corner": dict(corner=True), "transp": dict(transparent=True), "heavy": dict(time_cost=0.10)}
+for _n, _kw in _SCENES.items():
+    CONDITIONS[f"sh_{_n}"] = dict(_SH, **_kw)
+    CONDITIONS[f"sh_{_n}_peek"] = dict(_SH, r_peek=0.1, **_kw)
+# controls: heading locked toward the goal (NavRL deployment behaviour)
+CONDITIONS["sh_base_fix"] = dict(_SH, yaw_fixed=True)
+CONDITIONS["sh_corner_fix"] = dict(_SH, corner=True, yaw_fixed=True)
+# same 2 x 2 x 3 design with a 90 deg camera (close to the RealSense D435 used by NavRL on hardware, ~79 deg)
+for _k in [k for k in list(CONDITIONS) if k.startswith("sh_")]:
+    CONDITIONS["sh90" + _k[2:]] = dict(CONDITIONS[_k], fov=90.0)
+SHARED_KEYS = ("corner", "transparent", "time_cost", "r_peek", "yaw_fixed", "vmax", "o_speed", "wmax", "no_look")
+
+
+def make_env(cfg, num_envs, device, seed, **kw):
+    if cfg.get("env") == "shared":
+        args = {k: cfg[k] for k in SHARED_KEYS if k in cfg}
+        args.update(kw)
+        return SharedWarehouseEnv(num_envs, device, fov_deg=cfg["fov"], obs_mode=cfg["obs_mode"], seed=seed, **args)
+    return WarehouseEnv(num_envs, device, fov_deg=cfg["fov"], obs_mode=cfg["obs_mode"],
+                        r_obs=cfg["r_obs"], seed=seed, sort_dyn=cfg.get("sort", False),
+                        r_peek=cfg.get("r_peek", 0.0), peek_route=cfg.get("peek_route", False),
+                        yaw_follow_vel=cfg.get("yaw_follow_vel", False), **kw)
 
 
 class Policy(nn.Module):
@@ -65,10 +92,7 @@ def train(args):
     cfg = CONDITIONS[args.cond]
     torch.manual_seed(args.seed)
     dev = torch.device(args.device)
-    env = WarehouseEnv(args.num_envs, dev, fov_deg=cfg["fov"], obs_mode=cfg["obs_mode"],
-                       r_obs=cfg["r_obs"], seed=args.seed, sort_dyn=cfg.get("sort", False),
-                       r_peek=cfg.get("r_peek", 0.0), peek_route=cfg.get("peek_route", False),
-                       yaw_follow_vel=cfg.get("yaw_follow_vel", False))
+    env = make_env(cfg, args.num_envs, dev, args.seed)
     pol = Policy(env.obs_dim, recurrent=cfg["recurrent"]).to(dev)
     opt = torch.optim.Adam(pol.parameters(), lr=args.lr, eps=1e-5)
     T, B = args.horizon, args.num_envs
