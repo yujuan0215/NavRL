@@ -21,8 +21,9 @@ for package in "${lab_packages[@]}"; do
         die "Isaac Lab source package is missing or incomplete: $package."
     lab_sources+="${lab_sources:+:}/workspace/IsaacLab/source/$package"
 done
-[[ "$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | sort -u)" == 580.178.04 ]] ||
-    die 'Expected the tested R580 driver on this workstation.'
+driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | sort -u)"
+validation_driver_is_supported "$driver" ||
+    die 'Expected tested R580 driver 580.178.04 or 580.196.07.'
 image_id="$(docker_local image inspect --format '{{.Id}}' isaac-sim-5.1-omnidrones:gui-navrl)"
 expected_config=sha256:990773072059f73916ddd916803cb9ab2fa8aaa950e088e984c76de5800d014d
 helper="$(sed -n '/^verify_image_config() {$/,/^}$/p' "$root/scripts/setup_docker_admin.sh")"
@@ -34,12 +35,11 @@ read -r -p 'Set ACCEPT_EULA=y after accepting the NVIDIA terms: ' ACCEPT_EULA </
 [[ "$ACCEPT_EULA" == y ]] || die 'Benchmark validation cancelled.'
 
 run="$(mktemp -d "$(dirname "$root")/benchmark-docker-test.XXXXXXXX")"
-chgrp rpl_shared "$run"
-chmod 2750 "$run"
+prepare_validation_directory "$run" r-x
 printf 'Logs and outputs: %s\n' "$run"
-printf 'image_id=%s\nimage_config=%s\nisaaclab_commit=%s\n' "$image_id" "$expected_config" "$lab_rev" > "$run/status.txt"
+printf 'image_id=%s\nimage_config=%s\nisaaclab_commit=%s\ndriver=%s\n' "$image_id" "$expected_config" "$lab_rev" "$driver" > "$run/status.txt"
 mkdir "$run/source" "$run/outputs"
-chmod 2770 "$run/outputs"
+prepare_validation_directory "$run/outputs" rwx
 mkdir -p "$run/source/scripts" "$run/source/isaac-training/training" "$run/source/isaac-training/third_party"
 cp -R -- "$root/benchmark" "$root/examples" "$run/source/"
 cp -- "$root/scripts/navrl_benchmark.sh" "$run/source/scripts/"

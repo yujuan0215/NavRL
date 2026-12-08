@@ -63,7 +63,7 @@ python multi-robot-navigation.py
 
 ## Shared warehouse benchmark quick start
 
-The group's original Isaac Sim 5.1 Docker image is the recommended runtime for headless benchmark validation. The complete suite passed on the RTX 5070 Ti with NVIDIA driver `580.178.04`. From an administrator terminal, use the imported image and run:
+The group's original Isaac Sim 5.1 Docker image is the recommended runtime for headless benchmark validation. The five headless flight smokes passed on the RTX 5070 Ti with driver `580.196.07-open` and actuator revision `6b761c7`. Each smoke checks short flight and artifact capture. Performance evaluation uses a separate paired protocol. From an administrator terminal, use the imported image and run:
 
 ```bash
 sudo bash scripts/validate_docker_benchmark_admin.sh

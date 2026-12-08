@@ -3,7 +3,6 @@
 set -Eeuo pipefail
 umask 027
 
-readonly expected_driver=580.178.04
 readonly expected_config=sha256:990773072059f73916ddd916803cb9ab2fa8aaa950e088e984c76de5800d014d
 readonly tag=isaac-sim-5.1-omnidrones:gui-navrl
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,8 +18,10 @@ unset DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG
 
 gpu_line="$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader)"
 printf 'Host GPU: %s\n' "$gpu_line"
-[[ "$gpu_line" == "NVIDIA GeForce RTX 5070 Ti, $expected_driver" ]] ||
-    die 'Expected the migrated RTX 5070 Ti host on R580.'
+expected_driver="${gpu_line##*, }"
+[[ "$gpu_line" == "NVIDIA GeForce RTX 5070 Ti, $expected_driver" ]] &&
+    validation_driver_is_supported "$expected_driver" ||
+    die 'Expected the RTX 5070 Ti on tested driver 580.178.04 or 580.196.07.'
 [[ "$(modinfo -F version nvidia)" == "$expected_driver" &&
    "$(modinfo -F license nvidia)" == 'Dual MIT/GPL' ]] || die 'Unexpected on-disk NVIDIA module.'
 dkms_status="$(dkms status -m nvidia -v "$expected_driver" -k "$(uname -r)")"
@@ -44,8 +45,7 @@ printf 'Existing original image tag: %s (%s)\n' "$tag" "$image_id"
 group_entry="$(getent group rpl_shared)" || die 'Missing rpl_shared group.'
 IFS=: read -r _ _ workspace_gid _ <<< "$group_entry"
 run="$(mktemp -d "$(dirname "$root")/kit-docker-test.XXXXXXXX")"
-chgrp rpl_shared "$run"
-chmod 2750 "$run"
+prepare_validation_directory "$run" r-x
 printf 'Logs: %s\n' "$run"
 printf 'image_id=%s\ndriver=%s\n' "$image_id" "$expected_driver" > "$run/status.txt"
 

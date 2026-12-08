@@ -1,17 +1,17 @@
 # MIT License
-#
+# 
 # Copyright (c) 2023 Botian Xu, Tsinghua University
-#
+# 
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
 # to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 # copies of the Software, and to permit persons to whom the Software is
 # furnished to do so, subject to the following conditions:
-#
+# 
 # The above copyright notice and this permission notice shall be included in all
 # copies or substantial portions of the Software.
-#
+# 
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 # IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 # FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
@@ -57,9 +57,9 @@ class MultirotorBase(RobotBase):
     cfg_cls = MultirotorCfg
 
     def __init__(
-        self,
-        name: str = None,
-        cfg: MultirotorCfg=None,
+        self, 
+        name: str = None, 
+        cfg: MultirotorCfg=None, 
         is_articulation: bool = True
     ) -> None:
         super().__init__(name, cfg, is_articulation)
@@ -81,7 +81,7 @@ class MultirotorBase(RobotBase):
             "tau_down": UnboundedContinuousTensorSpec(self.num_rotors),
             "drag_coef": UnboundedContinuousTensorSpec(1),
         }).to(self.device)
-
+        
         if self.cfg.force_sensor:
             self.use_force_sensor = True
             state_dim = 19 + self.num_rotors + 6
@@ -92,7 +92,7 @@ class MultirotorBase(RobotBase):
         self.randomization = defaultdict(dict)
 
     def initialize(
-        self,
+        self, 
         prim_paths_expr: str = None,
         track_contact_forces: bool = False
     ):
@@ -108,7 +108,7 @@ class MultirotorBase(RobotBase):
             print(self._view.dof_names)
             print(self._view._dof_indices)
             rotor_joint_indices = [
-                i for i, dof_name in enumerate(self._view._dof_names)
+                i for i, dof_name in enumerate(self._view._dof_names) 
                 if dof_name.startswith("rotor")
             ]
             if len(rotor_joint_indices):
@@ -159,6 +159,15 @@ class MultirotorBase(RobotBase):
         self.forces = torch.zeros(*self.shape, 3, device=self.device)
 
         self.pos, self.rot = self.get_world_poses(True)
+        rotor_pos_init, _ = self.rotors_view.get_world_poses()
+        base_pos_init, base_rot_init = self.base_link.get_world_poses()
+        base_rot_expanded = base_rot_init.unsqueeze(-2).expand(
+            *self.shape, self.num_rotors, 4
+        )
+        self.rotor_offsets = quat_rotate_inverse(
+            base_rot_expanded.flatten(end_dim=-2),
+            (rotor_pos_init - base_pos_init.unsqueeze(-2)).flatten(end_dim=-2),
+        ).unflatten(0, (*self.shape, self.num_rotors))
         self.throttle_difference = torch.zeros(self.throttle.shape[:-1], device=self.device)
         self.heading = torch.zeros(*self.shape, 3, device=self.device)
         self.up = torch.zeros(*self.shape, 3, device=self.device)
@@ -184,7 +193,7 @@ class MultirotorBase(RobotBase):
         )
         self.THRUST2WEIGHT_0 = self.KF_0 / (self.MASS_0 * 9.81) # TODO: get the real g
         self.FORCE2MOMENT_0 = torch.broadcast_to(self.KF_0 / self.KM_0, self.THRUST2WEIGHT_0.shape)
-
+        
         logging.info(str(self))
 
         self.drag_coef = torch.zeros(*self.shape, 1, device=self.device) * self.params["drag_coef"]
@@ -193,7 +202,7 @@ class MultirotorBase(RobotBase):
     def setup_randomization(self, cfg):
         if not self.initialized:
             raise RuntimeError
-
+        
         for phase in ("train", "eval"):
             if phase not in cfg: continue
             mass_scale = cfg[phase].get("mass_scale", None)
@@ -255,11 +264,24 @@ class MultirotorBase(RobotBase):
         last_throttle = self.throttle.clone()
         thrusts, moments = functional_call(self.rotors, self.rotor_params, (rotor_cmds,))
 
-        rotor_pos, rotor_rot = self.rotors_view.get_world_poses()
-        torque_axis = quat_axis(rotor_rot.flatten(end_dim=-2), axis=2).unflatten(0, (*self.shape, self.num_rotors))
+        body_rot_expanded = self.rot.unsqueeze(-2).expand(
+            *self.shape, self.num_rotors, 4
+        )
+        body_z_axis = quat_axis(self.rot.flatten(end_dim=-2), axis=2)
+        torque_axis = body_z_axis.unflatten(0, self.shape).unsqueeze(-2).expand(
+            *self.shape, self.num_rotors, 3
+        )
 
         self.thrusts[..., 2] = thrusts
-        self.torques[:] = (moments.unsqueeze(-1) * torque_axis).sum(-2)
+        world_thrusts = quat_rotate(
+            body_rot_expanded.flatten(end_dim=-2), self.thrusts.flatten(end_dim=-2)
+        ).unflatten(0, (*self.shape, self.num_rotors))
+        thrust_levers = quat_rotate(
+            body_rot_expanded.flatten(end_dim=-2), self.rotor_offsets.flatten(end_dim=-2)
+        ).unflatten(0, (*self.shape, self.num_rotors))
+        thrust_force = world_thrusts.sum(-2)
+        thrust_moments = torch.cross(thrust_levers, world_thrusts, dim=-1).sum(-2)
+        self.torques[:] = (moments.unsqueeze(-1) * torque_axis).sum(-2) + thrust_moments
         # TODO@btx0424: general rotating rotor
         if self.is_articulation and self.rotor_joint_indices is not None:
             rot_vel = (self.throttle * self.directions * self.MAX_ROT_VEL)
@@ -268,6 +290,7 @@ class MultirotorBase(RobotBase):
                 joint_indices=self.rotor_joint_indices
             )
         self.forces.zero_()
+        self.forces[:] += thrust_force
         # TODO: global downwash
         if self.n > 1:
             self.forces[:] += vmap(self.downwash)(
@@ -278,13 +301,9 @@ class MultirotorBase(RobotBase):
             ).sum(-2)
         self.forces[:] += (self.drag_coef * self.masses) * self.vel[..., :3]
 
-        self.rotors_view.apply_forces_and_torques_at_pos(
-            self.thrusts.reshape(-1, 3),
-            is_global=False
-        )
         self.base_link.apply_forces_and_torques_at_pos(
-            self.forces.reshape(-1, 3),
-            self.torques.reshape(-1, 3),
+            self.forces.reshape(-1, 3), 
+            self.torques.reshape(-1, 3), 
             is_global=True
         )
         self.throttle_difference[:] = torch.norm(self.throttle - last_throttle, dim=-1)
@@ -294,7 +313,7 @@ class MultirotorBase(RobotBase):
         self.pos[:], self.rot[:] = self.get_world_poses(True) # R3 in position and R4 in rotation quaternion
         if env_frame and hasattr(self, "_envs_positions"):
             self.pos.sub_(self._envs_positions)
-
+        
         vel_w = self.get_velocities(True)
         vel_b = torch.cat([
             quat_rotate_inverse(self.rot, vel_w[..., :3]),
@@ -302,7 +321,7 @@ class MultirotorBase(RobotBase):
         ], dim=-1)
         self.vel_w[:] = vel_w # change by reference, self.vel also ref this
         self.vel_b[:] = vel_b
-
+        
         # acc = self.acc.lerp((vel - self.vel) / self.dt, self.alpha)
         # self.acc[:] = acc
         self.heading[:] = quat_axis(self.rot, axis=0)
@@ -370,7 +389,7 @@ class MultirotorBase(RobotBase):
             self.intrinsics["com"][env_ids] = coms.reshape(*shape, 1, 3)
         if "thrust2weight" in distributions:
             thrust2weight = distributions["thrust2weight"].sample(shape)
-            KF = thrust2weight * self.masses[env_ids] * 9.81
+            KF = thrust2weight * self.masses[env_ids] * 9.81 
             self.KF[env_ids] = KF
             self.intrinsics["KF"][env_ids] = KF / self.KF_0
         if "force2moment" in distributions:
@@ -390,22 +409,22 @@ class MultirotorBase(RobotBase):
             tau_down = distributions["tau_down"].sample(shape+self.rotors_view.shape[1:])
             self.tau_down[env_ids] = tau_down
             self.intrinsics["tau_down"][env_ids] = tau_down
-
+    
     def get_thrust_to_weight_ratio(self):
         return self.KF.sum(-1, keepdim=True) / (self.masses * 9.81)
 
     def get_linear_smoothness(self):
         return - (
-            torch.norm(self.acc[..., :3], dim=-1)
+            torch.norm(self.acc[..., :3], dim=-1) 
             + torch.norm(self.jerk[..., :3], dim=-1)
         )
-
+    
     def get_angular_smoothness(self):
         return - (
             torch.sum(self.acc[..., 3:].abs(), dim=-1)
             + torch.sum(self.jerk[..., 3:].abs(), dim=-1)
         )
-
+    
     def __str__(self):
         default_params = "\n".join([
             "Default parameters:",
@@ -418,15 +437,15 @@ class MultirotorBase(RobotBase):
 
     @staticmethod
     def downwash(
-        p0: torch.Tensor,
+        p0: torch.Tensor, 
         p1: torch.Tensor,
         p1_t: torch.Tensor,
         kr: float=2,
         kz: float=1,
     ):
         """
-        A highly simplified downwash effect model.
-
+        A highly simplified downwash effect model. 
+        
         References:
         https://arxiv.org/pdf/2207.09645.pdf
         https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=8798116
@@ -446,3 +465,4 @@ def separation(p0, p1, p1_d):
     r_displacement = rel_pos - z_displacement
     r_distance = torch.norm(r_displacement, dim=-1, keepdim=True)
     return z_distance, r_distance
+

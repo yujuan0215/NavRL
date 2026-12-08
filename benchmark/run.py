@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+ACTUATOR_SOURCE_COMMIT = '6b761c76c7950a7a19c227b30ba35e8e8222a4f1'
+ACTUATOR_SOURCE_SHA256 = 'a784f9c0d19fdb324eb8d462da5110df259987064692145636cc4187d6c47c51'
 
 
 def isaacsim_version():
@@ -113,6 +115,7 @@ def run(args, config, bank, runtime):
     from torchrl.envs.transforms import TransformedEnv, Compose
     from torchrl.envs.utils import set_exploration_type, ExplorationType
     from omni_drones.controllers import LeePositionController
+    from omni_drones.robots.drone import multirotor
     from omni_drones.utils.torchrl.transforms import VelController
     import layout
     from sensor import legacy_depth
@@ -153,6 +156,9 @@ def run(args, config, bank, runtime):
                    standard_settings=canonical and config.sensor.condition == 'opaque'
                    and not any(not override.startswith('method.') for override in args.override)
                    and args.scenario_bank is None and abs(env.dt-cfg.sim.dt) < 1e-6)
+    actuator_sha256 = hashlib.sha256(Path(multirotor.__file__).read_bytes()).hexdigest()
+    runtime.update(actuator_source_sha256=actuator_sha256,
+                   actuator_source_commit=ACTUATOR_SOURCE_COMMIT if actuator_sha256 == ACTUATOR_SOURCE_SHA256 else None)
     if args.checkpoint:
         runtime['checkpoint_sha256'] = hashlib.sha256(args.checkpoint.read_bytes()).hexdigest()
     if args.output_dir:

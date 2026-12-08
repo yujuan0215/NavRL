@@ -254,4 +254,67 @@ The administrator reran `sudo bash scripts/validate_docker_benchmark_admin.sh`. 
 | Graceful standalone process termination | FAIL in the earlier test | This suite used fast shutdown. All six suite containers exited with code 0. |
 | Docker GUI, `rpl_guest` self-service, consolidated benchmark on the RTX 5060 Ti | NOT RUN | Administrator headless execution was verified on the RTX 5070 Ti. |
 
-Each smoke saved `benchmark.yaml`, `resolved.yaml`, `runtime.json`, `scenario_bank.json`, and `episodes.json`. All five seed-10000 rollouts ended at step 26 with `boundary_failure=true` and `success=false`. The suite confirms simulator integration and result persistence. Investigate the common early boundary termination before interpreting method performance or running a benchmark sweep.
+Each smoke saved `benchmark.yaml`, `resolved.yaml`, `runtime.json`, `scenario_bank.json`, and `episodes.json`. All five seed-10000 rollouts ended at step 26 with `boundary_failure=true` and `success=false`. The suite confirms simulator integration and result persistence. This is the pre-fix baseline. The corrected replay and final five-case smoke are documented below.
+
+### Step-26 boundary failure investigation, 2026-12-04
+
+All five Docker episodes for seed 10000 saved exactly 0.8693283796 m of travel and stopped at step 26. The static and moving collision flags were false. From the reset pose, the path was too short to reach either horizontal boundary or the upper altitude boundary. Only the 0.35 m lower altitude boundary was reachable. A read-only native trace on the same host and driver reproduced the Docker episode's exact step count, distance and minimum clearances. It recorded altitude 0.394211 m at step 25 and 0.330672 m at step 26, with less than 2 micrometres of horizontal displacement. The lower-bound predicate acted as specified.
+
+The native trace confirmed a 1.1 m/s forward command and four finite Lee motor commands. The first rotor command requested 6.80458 N total and the last requested 13.39714 N. The first physics step still produced vertical velocity −0.157715 m/s, a near-gravity-only response. Both force submission calls had valid views. A separate native physics probe reset the vehicle before each case and measured the velocity after sending 13.34160 N of upward rotor force. The results below are first-step velocities in m/s.
+
+| Force submission | Forward velocity | Vertical velocity |
+| --- | ---: | ---: |
+| No force | 0 | −0.157715 |
+| Rotor forces only | ≈0 | +0.141856 |
+| Rotor forces, then base force and yaw torque | +0.044909 | −0.157715 |
+| Base force and yaw torque, then rotor forces | −0.000059 | +0.141856 |
+| Rotor and base forces plus yaw torque in one articulation submission | +0.044909 | +0.141856 |
+
+The base probe used 2 N of forward force and 0.001 N·m of yaw torque. The yaw response persisted in the single submission. A separate call-order test also showed that updating the rotor joints before force submission preserved rotor force when sent alone. Sending the base yaw torque without a force tensor also preserved rotor force. The existing two force submissions in the benchmark's staged `MultirotorBase.apply_action` overwrite the earlier force on the same articulation. The base force buffer is zero at spawn, so the later write cancels rotor thrust and leaves the drone falling. Native traces and probes were kept outside the repository. No runtime packages, renderer or driver settings, or benchmark code were changed. The same force-submission probe inside the original Docker image has not run.
+
+Historical seed-10000 Direct and pretrained PPO trajectories are archived at `6e0d205` under `research/tsaiying_probe/warehouse_probe/results/eval_opaque/`. They save one position every four steps. At steps 24 and 28 the Direct run recorded 1.1986 and 1.1976 m, and PPO recorded 1.1387 and 1.1197 m. There is no exact step-26 sample. The earlier values 1.19106 and 1.00131 m represent sample index 26, or step 104. The snapshot links to a third-party working directory. The operator later synchronized the actuator used on the 5060 Ti in commit `6b761c7` and documented its provenance in `research/tsaiying_probe/PHYSICS_DEPENDENCY_FIX.md`.
+
+**Earlier proposal, superseded by the member’s committed fix.** Submit per-link rotor thrust, base force, and reaction torque together in the benchmark-only Isaac Sim 5.1 overlay. Match rotor links by name and convert rotor-local force vectors into the same frame as the base wrench, preserving the lever arms. Verify simultaneous force and torque, then test hover and forward motion on the original Docker image before rerunning the paired smoke cases. Keep the approved boundaries, timing, constraints, seeds, sensing and checkpoint adapter. All benchmark methods share this actuator path. Treat any corrected runs as a separately identified dynamics revision. Re-run paired comparisons and check the historical trajectory before claiming behavioral reproduction. Keep the prior smoke artifacts as runtime evidence, and continue using the validated fast shutdown path.
+
+[Isaac Sim 5.1 prim force API](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/py/source/extensions/isaacsim.core.prims/docs/index.html)
+
+### Corrected research backend on R580.196.07, 2026-12-07
+
+The RTX 5070 Ti booted with the open NVIDIA driver `580.196.07`. `nvidia-smi` and the kernel module agreed, and DKMS was installed for `7.0.0-31-generic`. Docker GPU passthrough returned the same GPU and driver. The run used the original image `sha256:edf574f84f0d1faaf2947da1613d7e8fb2085a64e4cb20d1bf8267380ae602e0`, Isaac Lab commit `37ddf626871758333d6ed89cf64ad702aef127d0`, research commit `4dfc559f797f0be6f0d28a7944d63892f44df3c6`, and the `6b761c7` actuator with SHA-256 `a784f9c0d19fdb324eb8d462da5110df259987064692145636cc4187d6c47c51`. Saved status files, logs, and outputs were read from workspace sibling `navrl-physics-4dfc559-r580196.dJGhUSZo`. No experiment was rerun during this review.
+
+Standalone Kit **PASS** for startup, ten updates, and fast-shutdown exit. The log contains `KIT_INITIALIZED`, `KIT_UPDATES_DONE`, and `KIT_CLOSING`, followed by `Simulation App Shutting Down` at 8.259 s. `KIT_CLOSED` was absent because fast shutdown can exit inside `close()`. Graceful shutdown was not retested. All five status files (GPU, standalone, hover, smoke, evaluation) record process exit 0, log-capture exit 0, and `cleanup=PASS`.
+
+| Corrected test | Physics steps | Altitude range (m) | Horizontal displacement (m) | Outcome |
+| --- | ---: | ---: | ---: | --- |
+| Zero-velocity hover | 64 | 1.195901–1.200000 | <0.000001 | PASS, completed cap |
+| Original Direct smoke | 64 | 1.189053–1.200000 | 0.624716 | PASS, completed cap |
+| Direct, opaque seed 10000 | 564 | 1.188817–1.200124 | 8.570340 | Sustained flight, later moving-obstacle collision |
+| Pretrained PPO, opaque seed 10000 | 823 | 0.972836–1.564221 | 12.612172 | Sustained flight, goal reached |
+
+The two evaluation episodes had no boundary failure, shelf collision, or timeout. Direct and PPO crossed step 26 at 1.198178 m and 1.126897 m respectively. Both previously ended at that step at 0.330672 m with practically no horizontal travel on the uncorrected backend. The first summed base forces in the corrected Direct and PPO rollouts were 6.80458 N and 6.36500 N upward, with motor commands, thrust and base torque saved throughout. Effective physics timestep was 1/62 s.
+
+The original 64-step smoke matched the archived final pose exactly. The corrected Direct evaluation matched every archived sampled position and the terminal pose on the RTX 5060 Ti. PPO reached the goal at the same step as the historical run. Its terminal position differed by 4.11 mm and its maximum position difference across matched four-step samples was 3.46 cm. The historical PPO displacement was 12.608365 m and its sampled altitude range was 0.972987–1.563494 m.
+
+The shared benchmark now stages the exact `6b761c7` actuator in its compatibility overlay. The corrected research replay above used the independent pipeline. The following shared-benchmark run verifies the integration separately.
+
+The ACL update made every file in the replay readable to the operator. Future administrator validators set explicit `rpl_shared` group ownership and default ACLs on new run and writable output directories. A local permissions test verified group-readable logs and nested container-style artifacts with no access for other users. Docker daemon permissions were not modified.
+
+### Corrected shared benchmark GPU flight smokes, 2026-12-07
+
+On the RTX 5070 Ti with `580.196.07-open`, the original image `isaac-sim-5.1-omnidrones:gui-navrl` ran Isaac Sim Kit `5.1.0-rc.19+release.26219.9c81211b.gl`. The verified image ID is `sha256:edf574f84f0d1faaf2947da1613d7e8fb2085a64e4cb20d1bf8267380ae602e0`. Isaac Lab v2.3.2 was loaded from `37ddf626871758333d6ed89cf64ad702aef127d0` (core extension 0.54.2) and passed its import and update check. The container recorded Python 3.11.13, PyTorch `2.7.0+cu128`, CUDA 12.8, TensorDict 0.10.0, Warp 1.8.2, and TorchRL's reported version `0.0.0+unknown`.
+
+Each saved `runtime.json` identifies the actual loaded actuator as `6b761c76c7950a7a19c227b30ba35e8e8222a4f1` with SHA-256 `a784f9c0d19fdb324eb8d462da5110df259987064692145636cc4187d6c47c51`. The staged overlay is byte-for-byte identical to the group member's committed fixed-axis Hummingbird actuator.
+
+| Case | Result | Steps | Altitude range (m) | Altitude at step 26 (m) | Horizontal displacement (m) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Canonical rule, opaque | PASS | 64 | 1.189052–1.200000 | 1.198178 | 0.624722 |
+| Custom controller, opaque | PASS | 64 | 1.193302–1.200000 | 1.197430 | 0.341585 |
+| Canonical PPO, opaque zero-shot | PASS | 64 | 0.985666–1.200000 | 1.134751 | 0.683886 |
+| Historical PPO, opaque | PASS | 64 | 0.990154–1.200000 | 1.127147 | 0.686843 |
+| Rule, transparent dynamic sensing | PASS | 64 | 1.189052–1.200000 | 1.198178 | 0.624722 |
+
+All cases ended at the smoke cap of 64 steps (1.032258 s of simulation time at 62 Hz). There were no goal completions, collisions, boundary failures, or episode timeouts. All five used seed 10000. Their scenario banks matched the pre-fix smokes byte-for-byte. The saved motor and pose traces confirm thrust and sustained physical motion past the previous step-26 failure. Isaac Lab and the five cases each exited 0, with complete logs, valid artifacts and `cleanup=PASS`.
+
+**Artifacts.** The workspace sibling directory `benchmark-docker-test.Gjd1KDjh/` contains `status.txt`, `flight-summary.jsonl`, the six console logs and their per-container status files. Each `outputs/<case>/` contains `benchmark.yaml`, `resolved.yaml`, `runtime.json`, `scenario_bank.json`, and `episodes.json`. The host-local diagnostic launcher recorded one pose and motor trace per physics step for this validation. The checked-in administrator scripts run the same five smoke cases and check their results. These large artifacts remain outside Git.
+
+**Scope.** This validates short headless execution and corrected flight, saving results, and fast shutdown. Full navigation performance under the canonical protocol, GUI execution, SSH self-service GPU execution, and the consolidated runner on the RTX 5060 Ti were not evaluated. The earlier graceful shutdown hang remains open. The former pre-fix smoke trajectories record a different dynamics revision and should not be used as performance baselines. The RTX 5070 Ti host's 16 matched R580 driver packages were confirmed held on 2026-12-09, with unrelated automatic security updates enabled.
