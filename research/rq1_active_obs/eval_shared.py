@@ -26,6 +26,7 @@ def evaluate(ckpt, n=2048, seed=12345, device="cuda", scene_override=None):
     active = torch.ones(n, dtype=torch.bool, device=device)
     res = {k: torch.zeros(n, dtype=torch.bool, device=device) for k in ("success", "coll_dyn", "coll_stat", "timeout")}
     t_end = torch.zeros(n, device=device)
+    ret = torch.zeros(n, device=device)                 # task return (shaping excluded)
     acc = {k: 0.0 for k in ("appr", "side", "lat", "spd", "stop", "tr_n", "tr_side", "op_n", "op_side", "yaw", "steps")}
     WIN = 30
     hist = torch.zeros(n, env.K, WIN, dtype=torch.bool, device=device)
@@ -34,8 +35,9 @@ def evaluate(ckpt, n=2048, seed=12345, device="cuda", scene_override=None):
     for _ in range(env.max_steps):
         mu, _, h = pol.step(obs, h, first)
         first = torch.zeros_like(first)
-        obs, _, done, info = env.step(mu)
+        obs, rew, done, info = env.step(mu)
         A = active; A2 = A[:, None]
+        ret += (rew - info["shaping"]) * A.float()
         hist = torch.cat([hist[..., 1:], info["vis"][..., None]], -1)
         rel = env.o_pos - env.pos[:, None, :]
         d = rel.norm(dim=-1)
@@ -76,7 +78,7 @@ def evaluate(ckpt, n=2048, seed=12345, device="cuda", scene_override=None):
                 look_side=ok(acc["side"], acc["appr"]), lateral=ok(acc["lat"], acc["appr"]),
                 speed_appr=ok(acc["spd"], acc["appr"]), stop_frac=ok(acc["stop"], acc["appr"]),
                 look_side_transp=ok(acc["tr_side"], acc["tr_n"]), look_side_opaque=ok(acc["op_side"], acc["op_n"]),
-                yaw_rate=ok(acc["yaw"], acc["steps"]))
+                yaw_rate=ok(acc["yaw"], acc["steps"]), ret=ret.mean().item())
 
 
 if __name__ == "__main__":

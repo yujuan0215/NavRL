@@ -20,13 +20,14 @@ RULES = ("blind", "react", "react_mem", "peek", "sham_peek", "oracle")
 
 
 @torch.no_grad()
-def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, **kw):
+def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, look_yaw=1.3, **kw):
     env = make_env(CONDITIONS[scene], n, device, seed, auto_reset=False, **kw)
     cruise = 0.92 * env.vmax
     K = env.K
     active = torch.ones(n, dtype=torch.bool, device=device)
     out = {k: torch.zeros(n, dtype=torch.bool, device=device) for k in ("success", "coll_dyn", "coll_stat", "timeout")}
     t_end = torch.zeros(n, device=device)
+    ret = torch.zeros(n, device=device)                 # task return (without any shaping term)
     tt = torch.arange(0, int(horizon / 0.1) + 1, device=device).float() * 0.1
     jx = torch.tensor(JUNCTIONS_X, device=device)
     m_pos = torch.zeros(n, K, 2, device=device); m_vel = torch.zeros(n, K, 2, device=device)
@@ -55,7 +56,7 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
         hold = torch.zeros(n, dtype=torch.bool, device=device)
         if rule in ("peek", "sham_peek"):
             at_mouth = (before > 0.55) & (before < 0.85)
-            tgt = torch.where(looked == 0, 1.3, -1.3)
+            tgt = torch.where(looked == 0, look_yaw, -look_yaw)
             reached = (env.yaw[:, None] - tgt).abs() < 0.15
             looked = torch.where(at_mouth & (looked < 2) & reached, looked + 1, looked)
             need = at_mouth & (looked < 2)
@@ -75,7 +76,8 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
         a = torch.zeros(n, 3, device=device)
         a[:, :2] = (v / env.vmax).clamp(-1, 1)
         a[:, 2] = (-(env.yaw - yaw_t) * 2).clamp(-1, 1)
-        _, _, done, info = env.step(a)
+        _, rew, done, info = env.step(a)
+        ret += (rew - info["shaping"]) * active.float()
         for k in out:
             out[k] |= info[k] & active
         t_end = torch.where(active & done, info["t"].float() * env.dt, t_end)
@@ -84,7 +86,7 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
             break
     s = out["success"]
     return dict(scene=scene, rule=rule, **{k: v.float().mean().item() for k, v in out.items()},
-                t_goal=t_end[s].mean().item() if s.any() else float("nan"), look_s=(look_steps * env.dt).mean().item())
+                t_goal=t_end[s].mean().item() if s.any() else float("nan"), look_s=(look_steps * env.dt).mean().item(), ret=ret.mean().item())
 
 
 if __name__ == "__main__":

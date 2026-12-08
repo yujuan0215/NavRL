@@ -16,8 +16,18 @@ Scenario factors (each one is a separate 2-level experiment, crossed with the ob
   transparent  False: all shelves opaque.  True: each shelf is see-through for the camera with p = 0.5
                (the lidar still sees it and reports which returns are transparent).
   time_cost    per-step time penalty: 0.03 (normal) or 0.10 (heavy: waiting / slow detours are not free).
+prox_mode    near-obstacle penalty 0.2*relu(1 - gap): "full" (default, also charged while hovering at a corner
+             while traffic passes in front) or "speed" (scaled by own speed / vmax: waiting is free, moving close is not).
 A crash also pays the time penalty for all remaining steps, so ending the episode early by crashing is
 never cheaper than timing out (otherwise a heavy time cost would reward suicide).
+
+Potential-based shaping (pbrs > 0, Ng et al. 1999): F = gamma * Phi(s') - Phi(s), Phi(terminal) = 0, with
+  Phi = -pbrs * sum_J w_J(x) * U_J,
+  U_J = mean staleness (0 = seen this step, 1 = not seen for >= 3 s) of the free cells in junction J's side
+        aisle (|x - J| <= 0.65, 0.8 < |y| <= 4.0)  -> computable by the drone from its own camera history + map
+  w_J = ramps 0 -> 1 between 3 m and 1 m before the junction, back to 0 between 0.5 m and 1 m after it.
+The return changes only by -Phi(s0) = 0 (start is 4.5 m from the first junction), so the optimal policy of the
+task reward is unchanged; the shaping only gives immediate credit for clearing a blind corner before reaching it.
 """
 import math
 import torch
@@ -35,14 +45,17 @@ class SharedWarehouseEnv:
     def __init__(self, num_envs, device="cuda", K=5, fov_deg=160.0, cam_range=4.0, n_rays=36,
                  lidar_range=4.0, dt=0.1, max_steps=250, obs_mode="mask", corner=False,
                  transparent=False, time_cost=0.03, r_peek=0.0, yaw_fixed=False, auto_reset=True,
-                 seed=0, track_grid=False, vmax=1.2, o_speed=(0.5, 1.5), wmax=0.8, no_look=False, **_):
+                 seed=0, track_grid=False, vmax=1.2, o_speed=(0.5, 1.5), wmax=0.8, no_look=False,
+                 pbrs=0.0, pbrs_gamma=0.99, prox_mode="full", **_):
         self.B, self.dev, self.K = num_envs, torch.device(device), K
         self.fov_half = math.radians(fov_deg) / 2
         self.cam_range, self.n_rays, self.lidar_range = cam_range, n_rays, lidar_range
         self.dt, self.max_steps, self.obs_mode = dt, max_steps, obs_mode
         self.corner, self.transparent, self.time_cost = corner, transparent, time_cost
         self.r_peek, self.yaw_fixed, self.auto_reset = r_peek, yaw_fixed, auto_reset
-        self.track_grid = track_grid or r_peek > 0
+        self.pbrs, self.pbrs_gamma = pbrs, pbrs_gamma
+        self.prox_mode = prox_mode  # near-obstacle penalty: "full" (always) | "speed" (x own speed / vmax) | "none"
+        self.track_grid = track_grid or r_peek > 0 or pbrs > 0
         self.vmax, self.wmax, self.tau = vmax, wmax, 0.4
         self.o_speed = o_speed
         self.no_look = no_look      # counterfactual: drop sightings that need the head turned away from the goal
@@ -69,6 +82,11 @@ class SharedWarehouseEnv:
         r = self.rects[0]
         c = self.cells[:, None, :]
         self.cell_free = ~((c[..., 0] >= r[:, 0]) & (c[..., 0] <= r[:, 1]) & (c[..., 1] >= r[:, 2]) & (c[..., 1] <= r[:, 3])).any(-1)
+        jx = torch.tensor(JUNCTIONS_X, device=self.dev)
+        self.jcell = ((self.cells[None, :, 0] - jx[:, None]).abs() <= 0.65) & (self.cells[None, :, 1].abs() > 0.8) \
+            & (self.cells[None, :, 1].abs() <= 4.0) & self.cell_free[None]            # (2 junctions, cells)
+        self.jcell_f = self.jcell.float() / self.jcell.float().sum(-1, keepdim=True)
+        self.prev_phi = torch.zeros(num_envs, device=self.dev)
         B, K = num_envs, K
         self.pos = torch.zeros(B, 2, device=self.dev); self.vel = torch.zeros(B, 2, device=self.dev)
         self.yaw = torch.zeros(B, device=self.dev); self.goal = torch.zeros(B, 2, device=self.dev)
@@ -135,6 +153,7 @@ class SharedWarehouseEnv:
         self.t = torch.where(mask, torch.zeros_like(self.t), self.t)
         self.prev_act = torch.where(m2, torch.zeros_like(self.prev_act), self.prev_act)
         self.stale = torch.where(m2, torch.full_like(self.stale, self.stale_cap), self.stale)
+        self.prev_phi = torch.where(mask, torch.zeros_like(self.prev_phi), self.prev_phi)   # w = 0 at the start
         self._obs_kinematics()
         self.prev_dist = torch.where(mask, (self.goal - self.pos).norm(dim=-1), self.prev_dist)
 
@@ -179,6 +198,13 @@ class SharedWarehouseEnv:
         side = (d_route > 0.8) & (d_route <= 2.5)
         self.stale = torch.where(seen, torch.zeros_like(self.stale), (self.stale + 1).clamp(max=self.stale_cap))
         return val.sum(-1), (val * side.float()).sum(-1)
+
+    def _phi(self):
+        """Potential: -(weighted staleness of the side aisles of the junctions being approached)."""
+        U = (self.stale / self.stale_cap) @ self.jcell_f.T                          # (B, 2)
+        before = torch.tensor(JUNCTIONS_X, device=self.dev)[None] - self.pos[:, 0:1]
+        w = ((3.0 - before) / 2.0).clamp(0, 1) * ((before + 1.0) / 0.5).clamp(0, 1)
+        return -self.pbrs * (w * U).sum(-1), U
 
     def observe(self):
         vis = self._visibility()
@@ -245,7 +271,11 @@ class SharedWarehouseEnv:
         min_lidar, _ = self._lidar()
         reward = reward - 0.5 * torch.relu(0.45 - min_lidar.min(-1).values)
         reward = reward + 10.0 * success.float() - (10.0 + self.time_cost * remaining) * collision.float()
-        reward = reward - 0.2 * torch.relu(1.0 - (d_dyn - self.r_ego - self.r_dyn)).sum(-1)
+        prox = 0.2 * torch.relu(1.0 - (d_dyn - self.r_ego - self.r_dyn)).sum(-1)
+        if self.prox_mode == "speed":           # waiting next to passing traffic is not penalised, moving close is
+            prox = prox * (self.vel.norm(dim=-1) / self.vmax).clamp(max=1.0)
+        if self.prox_mode != "none":
+            reward = reward - prox
         reward = reward - 0.01 * a[:, 2] ** 2 - 0.01 * ((a - self.prev_act) ** 2).sum(-1)
         if self.track_grid:
             gain, gain_route = self._peek_gain()
@@ -254,6 +284,13 @@ class SharedWarehouseEnv:
         if self.r_peek > 0:                       # route blind spots x forward progress (v2)
             gate = ((self.prev_dist - dist) / self.dt / 1.0).clamp(0, 1)
             reward = reward + self.r_peek * (gain_route / 5.0).clamp(max=1.0) * gate
+        shaping = torch.zeros_like(dist)
+        if self.pbrs > 0:                         # potential-based shaping (policy invariant)
+            phi, _ = self._phi()
+            phi = torch.where(done, torch.zeros_like(phi), phi)
+            shaping = self.pbrs_gamma * phi - self.prev_phi
+            reward = reward + shaping
+            self.prev_phi = phi
         self.prev_dist = dist
         self.prev_act = a
 
@@ -273,7 +310,7 @@ class SharedWarehouseEnv:
                     heading_dev=wrap(self.yaw - torch.atan2(self.vel[:, 1], self.vel[:, 0])).abs(),
                     yaw_rate=wcmd.abs(), near_corner=near_corner, corner_transp=corner_transp,
                     look_side=self.yaw.sin().abs(), lateral=self.pos[:, 1].abs(),
-                    peek_gain=gain, peek_route=gain_route, aligned=self.aligned.clone(), t=self.t.clone())
+                    peek_gain=gain, peek_route=gain_route, shaping=shaping, aligned=self.aligned.clone(), t=self.t.clone())
         if self.auto_reset:
             self.reset(done)
         return self.observe(), reward, done, info

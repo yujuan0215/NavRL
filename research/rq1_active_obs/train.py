@@ -49,7 +49,16 @@ CONDITIONS["sh_corner_fix"] = dict(_SH, corner=True, yaw_fixed=True)
 # same 2 x 2 x 3 design with a 90 deg camera (close to the RealSense D435 used by NavRL on hardware, ~79 deg)
 for _k in [k for k in list(CONDITIONS) if k.startswith("sh_")]:
     CONDITIONS["sh90" + _k[2:]] = dict(CONDITIONS[_k], fov=90.0)
-SHARED_KEYS = ("corner", "transparent", "time_cost", "r_peek", "yaw_fixed", "vmax", "o_speed", "wmax", "no_look")
+# potential-based shaping (policy-invariant, see shared_env.py): 90 deg, base / corner, lambda 1 and 3
+for _n in ("base", "corner"):
+    for _l in (1, 3):
+        CONDITIONS[f"sh90_{_n}_pbrs{_l}"] = dict(CONDITIONS[f"sh90_{_n}"], pbrs=float(_l))
+# reward fix: near-obstacle penalty scaled by own speed (waiting at a corner while traffic passes is free)
+for _n in ("base", "corner"):
+    CONDITIONS[f"sh90_{_n}_pspd"] = dict(CONDITIONS[f"sh90_{_n}"], prox_mode="speed")
+    CONDITIONS[f"sh90_{_n}_pspd_pbrs1"] = dict(CONDITIONS[f"sh90_{_n}"], prox_mode="speed", pbrs=1.0)
+SHARED_KEYS = ("corner", "transparent", "time_cost", "r_peek", "yaw_fixed", "vmax", "o_speed", "wmax", "no_look",
+               "pbrs", "prox_mode")
 
 
 def make_env(cfg, num_envs, device, seed, **kw):
