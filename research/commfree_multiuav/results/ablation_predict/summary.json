@@ -1,0 +1,98 @@
+{
+  "ablation_gru|normal": {
+    "n": 15,
+    "success": 0.26666666666666666,
+    "completion_fraction": 0.9277777777777777,
+    "switches": 7.266666666666667,
+    "aba_cycles_6s": 1.5333333333333334,
+    "duplicate_assignment_seconds": 227.3,
+    "collision_seconds": 53.583333333333336,
+    "safety_failure_rate": 0.0,
+    "seconds": 111.01666666666667,
+    "replanning_count": 7.266666666666667
+  },
+  "ablation_gru|dynamic": {
+    "n": 15,
+    "success": 0.26666666666666666,
+    "completion_fraction": 0.8833333333333331,
+    "switches": 11.6,
+    "aba_cycles_6s": 1.9333333333333333,
+    "duplicate_assignment_seconds": 208.41666666666666,
+    "collision_seconds": 56.05,
+    "safety_failure_rate": 0.0,
+    "seconds": 109.13333333333334,
+    "replanning_count": 11.6
+  },
+  "ablation_none|normal": {
+    "n": 15,
+    "success": 0.0,
+    "completion_fraction": 0.5666666666666667,
+    "switches": 0.0,
+    "aba_cycles_6s": 0.0,
+    "duplicate_assignment_seconds": 284.93333333333334,
+    "collision_seconds": 87.78333333333333,
+    "safety_failure_rate": 0.0,
+    "seconds": 119.75,
+    "replanning_count": 0.0
+  },
+  "ablation_none|dynamic": {
+    "n": 15,
+    "success": 0.0,
+    "completion_fraction": 0.2611111111111111,
+    "switches": 0.0,
+    "aba_cycles_6s": 0.0,
+    "duplicate_assignment_seconds": 309.05,
+    "collision_seconds": 89.71666666666667,
+    "safety_failure_rate": 0.0,
+    "seconds": 119.75,
+    "replanning_count": 0.0
+  },
+  "ablation_position|normal": {
+    "n": 15,
+    "success": 0.06666666666666667,
+    "completion_fraction": 0.8944444444444443,
+    "switches": 1.6666666666666667,
+    "aba_cycles_6s": 0.06666666666666667,
+    "duplicate_assignment_seconds": 230.66666666666666,
+    "collision_seconds": 63.53333333333333,
+    "safety_failure_rate": 0.0,
+    "seconds": 115.78333333333333,
+    "replanning_count": 1.6666666666666667
+  },
+  "ablation_position|dynamic": {
+    "n": 15,
+    "success": 0.06666666666666667,
+    "completion_fraction": 0.7499999999999999,
+    "switches": 3.933333333333333,
+    "aba_cycles_6s": 0.06666666666666667,
+    "duplicate_assignment_seconds": 215.48333333333332,
+    "collision_seconds": 73.01666666666667,
+    "safety_failure_rate": 0.0,
+    "seconds": 118.26666666666667,
+    "replanning_count": 3.933333333333333
+  },
+  "ablation_trajectory|normal": {
+    "n": 15,
+    "success": 0.13333333333333333,
+    "completion_fraction": 0.922222222222222,
+    "switches": 6.333333333333333,
+    "aba_cycles_6s": 0.7333333333333333,
+    "duplicate_assignment_seconds": 239.31666666666666,
+    "collision_seconds": 48.53333333333333,
+    "safety_failure_rate": 0.0,
+    "seconds": 110.46666666666667,
+    "replanning_count": 6.333333333333333
+  },
+  "ablation_trajectory|dynamic": {
+    "n": 15,
+    "success": 0.13333333333333333,
+    "completion_fraction": 0.7555555555555554,
+    "switches": 10.666666666666666,
+    "aba_cycles_6s": 0.6,
+    "duplicate_assignment_seconds": 226.93333333333334,
+    "collision_seconds": 54.416666666666664,
+    "safety_failure_rate": 0.0,
+    "seconds": 116.06666666666666,
+    "replanning_count": 10.666666666666666
+  }
+}

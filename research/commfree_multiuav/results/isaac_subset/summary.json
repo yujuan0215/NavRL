@@ -1,0 +1,74 @@
+{
+  "nearest|normal": {
+    "n": 5,
+    "success": 0.6,
+    "completion_fraction": 0.9333333333333333,
+    "switches": 0.0,
+    "aba_cycles_6s": 0.0,
+    "safety_failure_rate": 0.0,
+    "seconds": 94.7
+  },
+  "nearest|dynamic": {
+    "n": 5,
+    "success": 0.4,
+    "completion_fraction": 0.7166666666666667,
+    "switches": 0.0,
+    "aba_cycles_6s": 0.0,
+    "safety_failure_rate": 0.0,
+    "seconds": 112.9
+  },
+  "position|normal": {
+    "n": 5,
+    "success": 0.4,
+    "completion_fraction": 0.95,
+    "switches": 1.0,
+    "aba_cycles_6s": 0.0,
+    "safety_failure_rate": 0.0,
+    "seconds": 98.9
+  },
+  "position|dynamic": {
+    "n": 5,
+    "success": 0.4,
+    "completion_fraction": 0.8333333333333333,
+    "switches": 6.8,
+    "aba_cycles_6s": 0.4,
+    "safety_failure_rate": 0.0,
+    "seconds": 104.7
+  },
+  "trajectory|normal": {
+    "n": 5,
+    "success": 0.6,
+    "completion_fraction": 0.9666666666666666,
+    "switches": 3.2,
+    "aba_cycles_6s": 1.0,
+    "safety_failure_rate": 0.0,
+    "seconds": 92.65
+  },
+  "trajectory|dynamic": {
+    "n": 5,
+    "success": 0.6,
+    "completion_fraction": 0.9,
+    "switches": 13.6,
+    "aba_cycles_6s": 3.2,
+    "safety_failure_rate": 0.2,
+    "seconds": 89.8
+  },
+  "world_model|normal": {
+    "n": 5,
+    "success": 0.8,
+    "completion_fraction": 1.0,
+    "switches": 6.0,
+    "aba_cycles_6s": 0.2,
+    "safety_failure_rate": 0.0,
+    "seconds": 87.15
+  },
+  "world_model|dynamic": {
+    "n": 5,
+    "success": 0.4,
+    "completion_fraction": 0.9833333333333332,
+    "switches": 11.0,
+    "aba_cycles_6s": 0.0,
+    "safety_failure_rate": 0.0,
+    "seconds": 109.35
+  }
+}

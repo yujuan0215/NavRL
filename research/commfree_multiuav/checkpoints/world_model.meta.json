@@ -1,0 +1,15 @@
+{
+  "hidden": 64,
+  "epochs": 30,
+  "n_train": 320157,
+  "n_val": 56498,
+  "best_val_ade": 0.13547259030503364,
+  "final_val_ade": 0.13817039296790126,
+  "final_val_fde": 0.25101958154765003,
+  "conflict_proxy": {
+    "agreement": 0.9650253106304648,
+    "note": "no_job_layout_fallback"
+  },
+  "horizon": 8,
+  "device": "cuda"
+}
