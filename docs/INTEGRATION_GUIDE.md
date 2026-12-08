@@ -1,33 +1,69 @@
-# Integrate a navigation method
+# Apply the shared experiment specifications
 
-Run commands from the repository root with the native runtime activated as shown in the README. The group's original Docker image is the recommended headless validation runtime. Its administrator suite runs the built-in rule controller, the custom example, both PPO protocols, and transparent sensing. The suite is a smoke test entry point. See the [Docker runbook](DOCKER_VALIDATION_RUNBOOK.md#bounded-r580-validation-suite) for the validated launch setup and shared-account deployment status. The benchmark owns the Hummingbird, warehouse, sensing, physics clock, controller transform, seed replay, and metrics.
+Keep your research code, main program, algorithm, model, training and evaluation entry points. Use the [common specification table](BENCHMARK_SPEC.md#common-specification-table) to align **experimental conditions**. The warehouse runner is an optional reference for checking those conditions.
+
+## 1. Assess compatibility before changing your pipeline
+
+- Identify your actual program, config, checkpoint, observation inputs, action interface, and physics backend. Keep a pinned source revision and put new outputs in a fresh directory.
+- Mark each shared condition **matches**, **adapter or config change**, **requires retraining**, or **research variant**. Start with sensor layout, units, frames, and what the policy can observe. Then compare action authority, dynamics, realized test cases, and scoring.
+- Check whether an adapter preserves the information, units, and control authority your checkpoint expects. Changes to sensor ordering, channels, latency or visibility, action scaling, and dynamics can change policy behavior even if checkpoint shapes match.
+- Bring substantial retraining costs or conflicts with a research objective to the group. Keep the current implementation reproducible while discussion is pending.
+
+## 2. Reuse definitions through your own main program
+
+| Need | Where to look | What to carry over |
+| --- | --- | --- |
+| Resolved defaults | [`benchmark/config/benchmark.yaml`](../benchmark/config/benchmark.yaml) and its per-topic YAMLs | Use the YAMLs as input or mirror their resolved values in your existing config. Keep any overrides in your experiment config and log the differences. |
+| Sensing | [`benchmark/sensor.py`](../benchmark/sensor.py) and [`benchmark/reference_env.py`](../benchmark/reference_env.py) | Reuse or check the ray generation, yaw transform, and depth and moving-slot semantics. Use your simulator for static intersection distances. |
+| Geometry and case replay | [`benchmark/layout.py`](../benchmark/layout.py) and [`benchmark/warehouse_env.py`](../benchmark/warehouse_env.py) | Reuse the scenario YAML, motion equation, swept tests, and terminal predicates. Replay saved phases and frequencies. This reference uses one UAV and five prescribed movers. |
+| Flight | Hummingbird, Lee and the [corrected actuator files](BENCHMARK_SPEC.md#common-specification-table) | Check the actuator **actually imported** by your main program. Use the horizontal norm and vertical clamp in [`benchmark/controllers.py`](../benchmark/controllers.py), or enforce equivalent bounds at your flight-control interface. |
+| Evaluation | [`benchmark/run.py`](../benchmark/run.py) | Use identical terminal precedence and denominators. Export equivalent episode records, including sampled clearances and outcome flags. |
+
+Hydra users can inspect the YAML defaults without starting Isaac Sim. From the platform checkout, choose a Python environment with Hydra and OmegaConf.
 
 ```bash
-RUNS="$(dirname "$PWD")/runs"
-bash scripts/navrl_benchmark.sh smoke --method examples.benchmark_controller:create
-bash scripts/navrl_benchmark.sh eval --method examples.benchmark_controller:create \
-  --override method.speed=0.7 --output-dir "$RUNS/custom-pilot"
-bash scripts/navrl_benchmark.sh eval --method reactive_dwa --output-dir "$RUNS/rule-pilot"
+PYTHON=python3
+"$PYTHON" -B - <<'PY'
+from pathlib import Path
+from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
+
+with initialize_config_dir(config_dir=str(Path("benchmark/config").resolve()), version_base=None):
+    print(OmegaConf.to_yaml(compose(config_name="benchmark"), resolve=True))
+PY
 ```
 
-The factory takes a dictionary of method settings. Return an object with `reset(seed=..., map_prior=...)` and `__call__(observation)`. The runner constructs a fresh controller and calls reset every episode. `map_prior` is either the static shelf geometry or `None`. Observation tensors are on the simulator device. See the [observation contract](BENCHMARK_SPEC.md#observations) for indices and units. Return three finite world-frame velocities. The runner applies the shared limits and converts velocity to motor commands. Port rule logic to this interface using depth and the hit mask to reconstruct returns, and dynamic rows only where valid. Keep method tuning in `method.*` overrides.
+Keep lateral movement or a fixed side-peek route in the method’s own controller. Declare any map prior or waypoint access. If the policy controls a sensor separately, record its mounting frame, degrees of freedom and limits, update timing, and which information reaches its actor. For multi-UAV or world-model work, declare agent count, per-agent limits, assignments, communication, interactions and collisions, prediction inputs, and per-agent and team success. Agree on a named comparison variant and paired conditions before combining its results with others.
+
+## 3. Verify a minimal integration
+
+1. Run the reference contract tests on a Python interpreter with PyTorch. From the platform checkout:
+
+   ```bash
+   PYTHON=python3
+   PYTHONPATH="$PWD/benchmark:$PWD${PYTHONPATH:+:$PYTHONPATH}" \
+     "$PYTHON" -B benchmark/test_protocol.py
+   ```
+
+2. Check the same cases in **your implementation**. At reset, log spawn, zero velocity, effective timestep, and a realized scenario. Check the 68 directions, 4 m boundary, opaque and transparent slot behavior, and velocity bounds. Include a known occlusion scene if you use the shared visibility rules. Verify terminal precedence and metric units on short synthetic episodes.
+3. Use your main program’s evaluation or smoke mode with one fixed case and a short budget. Use seed 10000 or its realized bank for the canonical check. Save altitude and horizontal displacement along with commands, exits, and terminal flags. A 64-step smoke is capped independently of the 1,600-step task timeout. Full paired performance evaluation is separate.
+4. Save the program and command, source commit and local diff if any, resolved config, scenario bank and train/test seeds, model/checkpoint hash, simulator and driver versions, dynamics source/hash, information settings, raw episodes, and summary. Group members should be able to rerun a specific case from those records.
+
+For a **reference** headless smoke from an already approved, configured Kit session, use the original image’s Python launcher. Set up the pinned Isaac Lab imports for that session as described in the [Docker runbook](DOCKER_VALIDATION_RUNBOOK.md#bounded-r580-validation-suite). Set `RUNS_ROOT` to a writable persistent output directory outside the checkout.
 
 ```bash
-bash scripts/navrl_benchmark.sh smoke --method ppo --checkpoint quick-demos/ckpts/navrl_checkpoint.pt
-bash scripts/navrl_benchmark.sh smoke --method ppo --checkpoint quick-demos/ckpts/navrl_checkpoint.pt \
-  --override protocol=historical
-bash scripts/navrl_benchmark.sh smoke --method peek_dwa --override information.map_prior=true
-bash scripts/navrl_benchmark.sh smoke --override sensor.condition=transparent_dynamic
+: "${RUNS_ROOT:?Set RUNS_ROOT to a writable output directory outside the checkout}"
+RUN_PARENT="$(mktemp -d "$RUNS_ROOT/navrl-smoke.XXXXXXXX")"
+NAVRL_PYTHON=/isaac-sim/python.sh bash scripts/navrl_benchmark.sh smoke \
+  --headless --shutdown-mode fast --output-dir "$RUN_PARENT/reference"
 ```
 
-Use a method adapter for policies with a different observation representation. The bundled PPO adapter accepts checkpoints that strictly match historical PPO weights. Use only trusted checkpoints. Canonical inputs to those weights are zero-shot transfer. Additional information access must be declared under `information.additional`. The controller interface supplies approved observation data and is not an isolation boundary for arbitrary Python.
+A host administrator can run the full reference validation suite from the repository root with `sudo bash scripts/validate_docker_benchmark_admin.sh`. The [verification report](VERIFICATION_REPORT.md#corrected-shared-benchmark-gpu-flight-smokes-2026-12-07) records the completed five-case run. A member’s normal workflow uses its own interpreter and main program, with existing host access.
 
-The evaluator writes `benchmark.yaml`, `resolved.yaml`, `runtime.json`, `scenario_bank.json`, `episodes.json`, and, for `eval` runs, `summary.json`. Use a new output directory each run. Pass `--scenario-bank /path/to/scenario_bank.json` to replay phases and frequencies, or supply `--override 'evaluation.seeds=[20000,20001]'` for a different pilot. Use identical scenario banks and information settings to compare methods. A smoke run uses one seed and at most 64 steps. Its outcome is a startup and integration check.
+## Optional reference controller adapter
 
-For another machine, choose a runtime path when installing and launching. Rebuild into a new prefix and run the verification commands there before switching. Install under the account intended to own the runtime. Use `NAVRL_SHARED_GROUP=rpl_shared` during setup when the runtime should be group-readable. Choose the visible GPU with `NAVRL_GPU` if needed. Keep CUDA toolkit installation separate from the runtime wheels. Isaac Sim 5.1 owns the simulator ABI, and older Torch or arbitrary Warp upgrades can break Blackwell support or sensor initialization.
+[`examples/benchmark_controller.py`](../examples/benchmark_controller.py) implements the reference factory, per-episode `reset(seed=..., map_prior=...)`, and observation-to-world-velocity call. Import it with `--method examples.benchmark_controller:create` in the reference smoke above. The adapter accepts three finite velocity components. Set per-method keys with `--override method.<key>=<value>`. The observation shapes are in [the specification](BENCHMARK_SPEC.md#observation-interfaces-and-current-limitations).
 
-The optional native stack uses Python 3.11.13, Isaac Sim 5.1.0, Isaac Lab 2.3.2 at `37ddf626871758333d6ed89cf64ad702aef127d0`, PyTorch 2.7.0 with CUDA 12.8 wheels, TorchRL 0.9.1, and TensorDict 0.9.0. The installer exposes the pinned Lab source through the environment and excludes Lab's optional livestream stack. The benchmark's local GUI uses the Isaac Sim GUI package. On the lab machine, the owner can create `runtimes/` with setgid group access as shown in the verification report.
+The reference evaluator accepts `--scenario-bank <file>` and saves `benchmark.yaml`, `resolved.yaml`, `runtime.json`, `scenario_bank.json`, and `episodes.json`. Full `eval` also writes `summary.json`. The existing PPO checkpoint requires the reference policy structure. Canonical input to historical weights is a zero-shot check. Use only trusted checkpoints.
 
-If setup previously stopped at the final `pip check` because of `wheel 0.48.0`, rerun the same setup command with the same runtime path. The installer reuses the interpreter, packages, and Isaac Lab checkout. It removes the standalone `wheel` tool left by the old seeded bootstrap and keeps Isaac Sim's required `packaging==23.0`. New virtual environments are created without seeding and bootstrap only the pinned pip. Builds still use isolated build dependencies.
-
-The installer checks that `navrl_isaaclab.pth` exposes the expected checkout before marking the runtime ready. Verify the source path with `"$RUNTIME/.venv/bin/python" -I -c 'import isaaclab; print(isaaclab.__version__, isaaclab.__file__)'`. `pip show isaaclab` may report no distribution because Isaac Lab is loaded directly from source.
+For runtime installation and portability, see the [Docker runbook](DOCKER_VALIDATION_RUNBOOK.md). The optional native installer is [`scripts/setup_benchmark_env.sh`](../scripts/setup_benchmark_env.sh). Native simulator execution has separate verification limits; check imports and simulator startup in the chosen environment before relying on it.

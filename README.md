@@ -28,6 +28,7 @@ Zhefan Xu, Xinming Han, Haoyu Shen, Hanyu Jin, and Kenji Shimada, "NavRL: Learni
 * **2025-02-23:** The GitHub code, video demos, and relavant papers for our NavRL framework are released. The authors will actively maintain and update this repo!
 
 ## Table of Contents
+ - [Shared experimental platform](#shared-experimental-platform)
  - [Training in NVIDIA Isaac Sim](#I-Training-in-NVIDIA-Isaac-Sim)
  - [Deployment Virtual Environment](#II-Deployment-Virtual-Environment)
  - [NavRL ROS1 Deployment](#III-NavRL-ROS1-Deployment)
@@ -61,33 +62,21 @@ python random-navigation.py
 python multi-robot-navigation.py
 ```
 
-## Shared warehouse benchmark quick start
+## Shared experimental platform
 
-The group's original Isaac Sim 5.1 Docker image is the recommended runtime for headless benchmark validation. The five headless flight smokes passed on the RTX 5070 Ti with driver `580.196.07-open` and actuator revision `6b761c7`. Each smoke checks short flight and artifact capture. Performance evaluation uses a separate paired protocol. From an administrator terminal, use the imported image and run:
+Use this platform to align experimental conditions across the group final project. The warehouse runner is a validated reference. Members keep their own main programs, model architectures, rewards, training workflows, and research directions.
 
-```bash
-sudo bash scripts/validate_docker_benchmark_admin.sh
-```
+1. Read [`docs/BENCHMARK_SPEC.md`](docs/BENCHMARK_SPEC.md) for the implemented settings and the source/configuration table. The reference defaults start at [`benchmark/config/benchmark.yaml`](benchmark/config/benchmark.yaml).
+2. Use [`docs/INTEGRATION_GUIDE.md`](docs/INTEGRATION_GUIDE.md) to map your existing pipeline to the shared settings, assess checkpoint or retraining costs, and run a short compatibility check.
+3. Read [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md#corrected-shared-benchmark-gpu-flight-smokes-2026-12-07) for the five passing flight smokes, runtime versions, actuator revision, and artifact locations. The 64-step smokes verify operation and physical flight. Navigation performance requires full paired evaluation.
 
-For a new host, follow the [Docker setup and image import runbook](docs/DOCKER_VALIDATION_RUNBOOK.md). The Docker GUI and shared-account self-service remain unverified. The commands below use the optional native runtime for direct controller development and evaluation. See the [verification report](docs/VERIFICATION_REPORT.md) for its simulator status.
-
-Run setup from the checkout as the account that will own the runtime. On the shared lab machine, use the `rpl_guest` SSH login. Set `NAVRL_SHARED_GROUP=rpl_shared` for setup on the shared lab machine. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) for that account first. Review and accept the Isaac Sim license when prompted.
+For the reference contract tests, run from the repository root with a Python environment that has PyTorch:
 
 ```bash
-WORKSPACE="$(dirname "$PWD")"
-RUNTIME="$WORKSPACE/runtimes/navrl-isaac51"
-bash scripts/setup_benchmark_env.sh --workspace "$WORKSPACE" --runtime "$RUNTIME"
-source "$RUNTIME/.venv/bin/activate"
-bash scripts/navrl_benchmark.sh check
-bash scripts/navrl_benchmark.sh smoke --headless
-bash scripts/navrl_benchmark.sh smoke --gui
-bash scripts/navrl_benchmark.sh eval --method reactive_dwa --output-dir "$WORKSPACE/runs/dwa-pilot"
-bash scripts/navrl_benchmark.sh smoke --method examples.benchmark_controller:create
-bash scripts/navrl_benchmark.sh eval --method examples.benchmark_controller:create \
-  --output-dir "$WORKSPACE/runs/example-pilot"
+PYTHONPATH="$PWD/benchmark:$PWD${PYTHONPATH:+:$PYTHONPATH}" python3 -B benchmark/test_protocol.py
 ```
 
-Run the GUI command from an authorized graphical session. An alternative to activation is `bash scripts/navrl_benchmark.sh --runtime "$RUNTIME" check`. See the [benchmark specification](docs/BENCHMARK_SPEC.md), [integration guide](docs/INTEGRATION_GUIDE.md), and [verification report](docs/VERIFICATION_REPORT.md).
+For reference GPU validation, the host administrator uses the original Isaac Sim 5.1 image and the pinned Isaac Lab source. For a new host, follow [`docs/DOCKER_VALIDATION_RUNBOOK.md`](docs/DOCKER_VALIDATION_RUNBOOK.md) before launching. Members can also run one reference smoke from an existing configured Kit session using the integration guide. The optional native runtime has separate compatibility limits.
 
 ## I. Training in NVIDIA Isaac Sim
 This section provides the steps for training your own RL agent with the NavRL framework in Isaac Sim. **If you are not interested in training the agent yourself, feel free to skip this section and jump straight to the deployment section.**
