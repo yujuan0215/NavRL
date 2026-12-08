@@ -262,3 +262,5 @@
 - δ 窗口放寬到 (−0.5, 6)：peek 11.73 < react_mem 12.36（車在 4 m 外看不到），不採用。
 - 透明貨架：peek_opq 78.8% < peek 91.4%。90° 相機在路口前 0.7 m，側邊走道在 ±55° 以外，透明也看不到 → 90° 下透明變因不構成「免費資訊」，下一批不加。
 - 下一批（第 E 批，`next_batch_e.sh`，25 runs）：`sh90_trig_rc20` / `_rc20_fix` / `_rc20_pbrs1` / `sh90_trig` / `sh90_trig_fix`，各 5 seed；彙整用 `summarize_e.py`。關鍵比較：自由轉頭 vs 頭固定朝前。
+- 160°（`sh_trig`，同樣觸發式轉角）：react_mem 99.7%、總分 17.42，幾乎等於 oracle（100%、17.50）；wait1 15.99、peek 13.33。peek 和 sham_fwd 結果相同（91.5% vs 91.6%）→ 160° 下側邊在路口前就進入視野，轉頭或停下都沒有資訊價值。統一的 160° 設定下，就算修掉「晚到就安全」，主動觀測也沒有可拿的分數。
+- 待跑（`next_batch_160cf.sh`，只評估）：160° 全部模型的 no_side（組員 Isaac 的定義：拿掉從走道中線同一 x 位置看不到的障礙）與 no_look；90° 頭固定模型的 no_side。彙整：`summarize_cf.py results_shared.jsonl results_shared_noside.jsonl no_side`。

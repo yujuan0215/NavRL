@@ -54,7 +54,7 @@ class SharedWarehouseEnv:
                  transparent=False, time_cost=0.03, r_peek=0.0, yaw_fixed=False, auto_reset=True,
                  seed=0, track_grid=False, vmax=1.2, o_speed=(0.5, 1.5), wmax=0.8, no_look=False,
                  pbrs=0.0, pbrs_gamma=0.99, prox_mode="full", corner_mode="timed", p_corner=0.8,
-                 trig_dist=(3.5, 4.5), trig_delay=(-0.5, 4.0), r_coll=10.0, **_):
+                 trig_dist=(3.5, 4.5), trig_delay=(-0.5, 4.0), r_coll=10.0, no_side=False, **_):
         self.B, self.dev, self.K = num_envs, torch.device(device), K
         self.fov_half = math.radians(fov_deg) / 2
         self.cam_range, self.n_rays, self.lidar_range = cam_range, n_rays, lidar_range
@@ -71,6 +71,7 @@ class SharedWarehouseEnv:
         self.vmax, self.wmax, self.tau = vmax, wmax, 0.4
         self.o_speed = o_speed
         self.no_look = no_look      # counterfactual: drop sightings that need the head turned away from the goal
+        self.no_side = no_side      # counterfactual: drop sightings that need the drone off the aisle centreline
         self.alpha = 1 - math.exp(-dt / self.tau)
         self.r_ego, self.r_dyn = 0.20, 0.22
         self.g = torch.Generator(device=self.dev); self.g.manual_seed(seed)
@@ -184,12 +185,13 @@ class SharedWarehouseEnv:
         self.prev_dist = torch.where(mask, (self.goal - self.pos).norm(dim=-1), self.prev_dist)
 
     # ------------------------------------------------------------------ perception
-    def _los_blocked(self, pts=None):
-        """Line of sight from the drone to pts (B,N,2) blocked by an opaque shelf/wall."""
+    def _los_blocked(self, pts=None, origin=None):
+        """Line of sight from the drone (or origin (B,2)) to pts (B,N,2) blocked by an opaque shelf/wall."""
         pts = self.o_pos if pts is None else pts
+        origin = self.pos if origin is None else origin
         N, R = pts.shape[1], self.rects.shape[1]
-        p0 = self.pos[:, None, None, :].expand(-1, N, R, -1)
-        d = (pts - self.pos[:, None, :])[:, :, None, :].expand_as(p0)
+        p0 = origin[:, None, None, :].expand(-1, N, R, -1)
+        d = (pts - origin[:, None, :])[:, :, None, :].expand_as(p0)
         _, hit = seg_rect_hit(p0, d, self.rects[:, None])
         return (hit & self.opaque[:, None, :]).any(-1)
 
@@ -249,6 +251,9 @@ class SharedWarehouseEnv:
                 yaw_fwd = torch.atan2(gd_[:, 1], gd_[:, 0])
                 in_fwd = wrap(torch.atan2(rel[..., 1], rel[..., 0]) - yaw_fwd[:, None]).abs() <= self.fov_half
                 vis = vis & in_fwd          # keep only what a goal-facing camera at the same spot would see
+            if self.no_side:                # teammate's no_side: drop sightings a ray from the aisle centreline
+                centre = torch.stack([self.pos[:, 0], torch.zeros_like(self.pos[:, 0])], -1)   # (same x, y=0)
+                vis = vis & ~self._los_blocked(origin=centre)                                  # would not get
             flag = vis.float()
         per = torch.cat([flag[..., None], flag[..., None] * rel / 4.0, flag[..., None] * self.o_vel / 1.5], -1)
         return torch.cat([ego, (self.lidar_range - rng) / self.lidar_range, tr, per.flatten(1)], -1)
