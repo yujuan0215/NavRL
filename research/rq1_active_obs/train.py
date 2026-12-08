@@ -57,8 +57,18 @@ for _n in ("base", "corner"):
 for _n in ("base", "corner"):
     CONDITIONS[f"sh90_{_n}_pspd"] = dict(CONDITIONS[f"sh90_{_n}"], prox_mode="speed")
     CONDITIONS[f"sh90_{_n}_pspd_pbrs1"] = dict(CONDITIONS[f"sh90_{_n}"], prox_mode="speed", pbrs=1.0)
+# drone-triggered corner traffic (slowing down no longer defuses it), p = 0.5, waiting is free (prox x speed)
+CONDITIONS["sh90_trig"] = dict(CONDITIONS["sh90_base"], corner=True, corner_mode="trigger", p_corner=0.5,
+                               prox_mode="speed")
+CONDITIONS["sh90_trig_transp"] = dict(CONDITIONS["sh90_trig"], transparent=True)
+# batch E: free head vs head locked toward the goal (the strongest RL-optimised "no looking" policy), + pbrs;
+# crash penalty 10 (original) and 20 (rules: looking beats the best non-looking rule by 1.4 vs 2.7 return)
+CONDITIONS["sh90_trig_fix"] = dict(CONDITIONS["sh90_trig"], yaw_fixed=True)
+CONDITIONS["sh90_trig_rc20"] = dict(CONDITIONS["sh90_trig"], r_coll=20.0)
+CONDITIONS["sh90_trig_rc20_fix"] = dict(CONDITIONS["sh90_trig_rc20"], yaw_fixed=True)
+CONDITIONS["sh90_trig_rc20_pbrs1"] = dict(CONDITIONS["sh90_trig_rc20"], pbrs=1.0)
 SHARED_KEYS = ("corner", "transparent", "time_cost", "r_peek", "yaw_fixed", "vmax", "o_speed", "wmax", "no_look",
-               "pbrs", "prox_mode")
+               "pbrs", "prox_mode", "corner_mode", "p_corner", "trig_dist", "trig_delay", "r_coll")
 
 
 def make_env(cfg, num_envs, device, seed, **kw):

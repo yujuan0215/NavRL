@@ -8,15 +8,23 @@ peek     : react_mem + at every junction creep past the shelf edge, stop just be
            look left then right (head turn), and cross only when the remembered tracks are clear
            (like a person at a blind corner)
 sham_peek: identical motion and head turns as peek, but the views gained while looking sideways are discarded
+           (only views with |yaw| > 0.6 rad; with look_yaw <= ~0.9 much of the side aisle leaks in mid-turn)
+sham_fwd : identical motion and stops as peek, but perceives exactly what a goal-facing camera would see at
+           each moment -> the clean "same stopping, no extra information" control
 oracle   : react using ground truth of every obstacle within 4 m (as if all shelves were see-through)
+waitN    : react_mem + stop at every junction mouth for N s with the head kept forward, then cross
+           (blind waiting: the best a drone can do without looking)
+peek_opq : peek, but only toward a side whose corner shelf is opaque (a see-through corner is already visible)
 Paired episodes (same seed). Heading toward the goal except while peeking.
 """
 import json, sys
 import torch
 from train import CONDITIONS, make_env
 from shared_env import JUNCTIONS_X
+from warehouse_env import wrap
 
 RULES = ("blind", "react", "react_mem", "peek", "sham_peek", "oracle")
+TRIG_RULES = ("react_mem", "wait2", "wait4", "wait6", "peek", "peek_opq", "oracle")
 
 
 @torch.no_grad()
@@ -34,17 +42,29 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
     m_age = torch.full((n, K), 99.0, device=device)
     looked = torch.zeros(n, 2, dtype=torch.long, device=device)      # per junction: 0, 1 (left done), 2 (both)
     look_steps = torch.zeros(n, device=device)
+    peeking = rule in ("peek", "sham_peek", "sham_fwd", "peek_opq")
+    wait_s = float(rule[4:]) if rule.startswith("wait") else 0.0
+    waited = torch.zeros(n, 2, device=device)
+    # per junction: is the corner shelf on the left (+y, row 2) / right (-y, row 1) see-through?
+    left_tr = (~env.opaque).gather(1, env.occl_idx[:, 1][None].expand(n, -1))
+    right_tr = (~env.opaque).gather(1, env.occl_idx[:, 0][None].expand(n, -1))
     for _ in range(env.max_steps):
         # ---- perception -> memory
         vis = env._visibility()
         if rule == "sham_peek":
             vis = vis & ~(env.yaw.abs() > 0.6)[:, None]                  # sideways views are thrown away
+        if rule == "sham_fwd":                                           # see exactly what a goal-facing camera sees
+            rel = env.o_pos - env.pos[:, None, :]
+            gdir = env.goal - env.pos
+            fwd = torch.atan2(gdir[:, 1], gdir[:, 0])
+            in_fwd = wrap(torch.atan2(rel[..., 1], rel[..., 0]) - fwd[:, None]).abs() <= env.fov_half
+            vis = (rel.norm(dim=-1) <= env.cam_range) & in_fwd & ~env._los_blocked()
         if rule == "oracle":
             vis = (env.o_pos - env.pos[:, None, :]).norm(dim=-1) <= 4.0
         m_pos = torch.where(vis[..., None], env.o_pos, m_pos)
         m_vel = torch.where(vis[..., None], env.o_vel, m_vel)
         m_age = torch.where(vis, torch.zeros_like(m_age), m_age + env.dt)
-        mem = mem_s if rule in ("react_mem", "peek", "sham_peek") else 0.0
+        mem = mem_s if (rule == "react_mem" or peeking or wait_s > 0) else 0.0
         known = m_age <= mem + 1e-6
         # ---- nominal velocity along the central aisle
         gd = env.goal - env.pos
@@ -54,7 +74,19 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
         inside = (before.abs() < 0.55).any(-1)                             # in an obstacle lane band
         yaw_t = torch.zeros_like(env.yaw)
         hold = torch.zeros(n, dtype=torch.bool, device=device)
-        if rule in ("peek", "sham_peek"):
+        if wait_s > 0:
+            at_mouth = (before > 0.55) & (before < 0.85)
+            need = at_mouth & (waited < wait_s - 1e-6)
+            waited = waited + need.float() * env.dt
+            hold = need.any(-1)
+            look_steps = look_steps + hold.float()
+            pending = (before > 0.55) & (before < 3.0) & (waited < wait_s - 1e-6)
+            vx_cap = torch.where(pending, (1.2 * (before - 0.7)).clamp(min=0.0), torch.full_like(before, 9.0)).min(-1).values
+            v[:, 0] = torch.minimum(v[:, 0], vx_cap)
+        if peeking:
+            if rule == "peek_opq":                                         # skip sides that are already visible
+                looked = torch.where((looked == 0) & left_tr, torch.ones_like(looked), looked)
+                looked = torch.where((looked == 1) & right_tr, torch.full_like(looked, 2), looked)
             at_mouth = (before > 0.55) & (before < 0.85)
             tgt = torch.where(looked == 0, look_yaw, -look_yaw)
             reached = (env.yaw[:, None] - tgt).abs() < 0.15
@@ -90,13 +122,17 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
 
 
 if __name__ == "__main__":
+    # rules_shared.py SCENES [RULES] [OUT] [JSON scene/run overrides]
     scenes = sys.argv[1].split(",") if len(sys.argv) > 1 else ["sh_base", "sh_corner"]
+    rules = sys.argv[2].split(",") if len(sys.argv) > 2 else RULES
+    out = sys.argv[3] if len(sys.argv) > 3 else "results_rules_shared.jsonl"
+    kw = json.loads(sys.argv[4]) if len(sys.argv) > 4 else {}
     rows = []
     for sc in scenes:
-        for rule in RULES:
-            r = run(sc, rule); rows.append(r)
-            print(f"{sc:10s} {rule:10s} succ {r['success']:.3f} dyn {r['coll_dyn']:.3f} stat {r['coll_stat']:.3f} "
-                  f"timeout {r['timeout']:.3f} t {r['t_goal']:.2f}s", flush=True)
-    with open("results_rules_shared.jsonl", "w") as f:
+        for rule in rules:
+            r = run(sc, rule, **kw); r.update(override=kw); rows.append(r)
+            print(f"{sc:16s} {rule:10s} succ {r['success']:.3f} dyn {r['coll_dyn']:.3f} stat {r['coll_stat']:.3f} "
+                  f"timeout {r['timeout']:.3f} t {r['t_goal']:.2f}s ret {r['ret']:.2f}", flush=True)
+    with open(out, "a") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")

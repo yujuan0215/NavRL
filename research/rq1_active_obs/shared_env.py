@@ -13,6 +13,13 @@ Vertical FOV / lidar vertical beams do not apply in 2D (fixed 1.2 m altitude, ob
 Scenario factors (each one is a separate 2-level experiment, crossed with the observation reward):
   corner       False: obstacle phases random.  True: obstacles 0 and 2 reach the junction they patrol
                close to the time the drone gets there (they appear right at the blind corner).
+  corner_mode  "timed" (default): the crossing time is fixed at reset from the drone's *nominal* arrival
+               (cruise speed), so simply arriving ~2 s late avoids it without any information.
+               "trigger": the car of an armed junction rests at the far end of its aisle (out of camera
+               range) and starts when the drone comes within trig_dist of that junction, timed to cross the
+               central aisle delta s after the drone's nominal arrival, delta ~ U(trig_delay). Slowing down
+               no longer defuses it; only seeing into the side aisle tells whether / when it comes.
+  p_corner     probability that a junction is armed (default 0.8; 0.5 maximises the value of looking).
   transparent  False: all shelves opaque.  True: each shelf is see-through for the camera with p = 0.5
                (the lidar still sees it and reports which returns are transparent).
   time_cost    per-step time penalty: 0.03 (normal) or 0.10 (heavy: waiting / slow detours are not free).
@@ -46,7 +53,8 @@ class SharedWarehouseEnv:
                  lidar_range=4.0, dt=0.1, max_steps=250, obs_mode="mask", corner=False,
                  transparent=False, time_cost=0.03, r_peek=0.0, yaw_fixed=False, auto_reset=True,
                  seed=0, track_grid=False, vmax=1.2, o_speed=(0.5, 1.5), wmax=0.8, no_look=False,
-                 pbrs=0.0, pbrs_gamma=0.99, prox_mode="full", **_):
+                 pbrs=0.0, pbrs_gamma=0.99, prox_mode="full", corner_mode="timed", p_corner=0.8,
+                 trig_dist=(3.5, 4.5), trig_delay=(-0.5, 4.0), r_coll=10.0, **_):
         self.B, self.dev, self.K = num_envs, torch.device(device), K
         self.fov_half = math.radians(fov_deg) / 2
         self.cam_range, self.n_rays, self.lidar_range = cam_range, n_rays, lidar_range
@@ -54,6 +62,10 @@ class SharedWarehouseEnv:
         self.corner, self.transparent, self.time_cost = corner, transparent, time_cost
         self.r_peek, self.yaw_fixed, self.auto_reset = r_peek, yaw_fixed, auto_reset
         self.pbrs, self.pbrs_gamma = pbrs, pbrs_gamma
+        assert corner_mode in ("timed", "trigger")
+        self.corner_mode, self.p_corner = corner_mode, p_corner
+        self.trig_dist, self.trig_delay = tuple(trig_dist), tuple(trig_delay)
+        self.r_coll = r_coll        # crash penalty (success bonus stays 10)
         self.prox_mode = prox_mode  # near-obstacle penalty: "full" (always) | "speed" (x own speed / vmax) | "none"
         self.track_grid = track_grid or r_peek > 0 or pbrs > 0
         self.vmax, self.wmax, self.tau = vmax, wmax, 0.4
@@ -139,8 +151,22 @@ class SharedWarehouseEnv:
         aligned = torch.zeros(B, K, dtype=torch.bool, device=self.dev)
         if self.corner:
             pick = torch.tensor([True, False, True, False, False], device=self.dev)[:K]
-            aligned = pick[None] & (self._rand(B, K) < 0.8)
+            aligned = pick[None] & (self._rand(B, K) < self.p_corner)
         s0 = torch.where(aligned, s_align, s_rand)
+        dormant = torch.zeros(B, K, dtype=torch.bool, device=self.dev)
+        if self.corner and self.corner_mode == "trigger":
+            dormant = aligned
+            s0 = torch.where(dormant, torch.where(dirn, -L, L), s0)          # parked at the aisle end it comes from
+            lo, hi = self.trig_dist
+            trig_d = lo + self._rand(B, K) * (hi - lo)
+            lo, hi = self.trig_delay
+            delta = lo + self._rand(B, K) * (hi - lo)
+            self.trig_d = torch.where(m2, trig_d, getattr(self, "trig_d", trig_d))
+            self.trig_delta = torch.where(m2, delta, getattr(self, "trig_delta", delta))
+            self.trig_v = torch.where(m2, speed, getattr(self, "trig_v", speed))
+            self.trig_sc = torch.where(m2, s_c, getattr(self, "trig_sc", s_c))
+            speed = torch.where(dormant, torch.zeros_like(speed), speed)
+        self.dormant = torch.where(m2, dormant, getattr(self, "dormant", dormant))
         side = torch.where(self._rand(B, K) < 0.5, -1.0, 1.0)
         transp = (self._rand(B, self.rects.shape[1]) < 0.5) & self.transparent
         transp[:, self.n_shelves:] = False                                           # walls stay opaque
@@ -246,6 +272,15 @@ class SharedWarehouseEnv:
             wcmd = torch.zeros_like(wcmd)
         else:
             self.yaw = wrap(self.yaw + wcmd * self.dt)
+        if self.corner and self.corner_mode == "trigger":
+            fire = self.dormant & (self.pos[:, 0:1] >= self.lane_c[None] - self.trig_d)
+            if fire.any():
+                tau = (self.trig_d / (0.92 * self.vmax) + self.trig_delta).clamp(min=0.5)
+                L = self.lane_L[None].expand_as(tau)
+                d0 = (self.trig_v * tau).clamp(max=L - 0.1)
+                self.o_s = torch.where(fire, self.trig_sc - d0, self.o_s)
+                self.o_v = torch.where(fire, d0 / tau, self.o_v)
+                self.dormant = self.dormant & ~fire
         self.o_s = self.o_s + self.o_v * self.dt
         self._obs_kinematics()
         self.t = self.t + 1
@@ -270,7 +305,7 @@ class SharedWarehouseEnv:
         reward = (self.prev_dist - dist) - self.time_cost
         min_lidar, _ = self._lidar()
         reward = reward - 0.5 * torch.relu(0.45 - min_lidar.min(-1).values)
-        reward = reward + 10.0 * success.float() - (10.0 + self.time_cost * remaining) * collision.float()
+        reward = reward + 10.0 * success.float() - (self.r_coll + self.time_cost * remaining) * collision.float()
         prox = 0.2 * torch.relu(1.0 - (d_dyn - self.r_ego - self.r_dyn)).sum(-1)
         if self.prox_mode == "speed":           # waiting next to passing traffic is not penalised, moving close is
             prox = prox * (self.vel.norm(dim=-1) / self.vmax).clamp(max=1.0)
