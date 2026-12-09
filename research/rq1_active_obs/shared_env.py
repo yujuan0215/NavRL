@@ -20,6 +20,11 @@ Scenario factors (each one is a separate 2-level experiment, crossed with the ob
                central aisle delta s after the drone's nominal arrival, delta ~ U(trig_delay). Slowing down
                no longer defuses it; only seeing into the side aisle tells whether / when it comes.
   p_corner     probability that a junction is armed (default 0.8; 0.5 maximises the value of looking).
+  movers       "lanes" (default): obstacles 0-3 patrol the two side aisles, 4 the cross aisle, constant speed.
+               "canonical": the shared benchmark's five sinusoidal cubes (incl. one oncoming in the central
+               aisle), phase ~ U[0, 2pi), frequency x U(freq_mult); mover_active parks unused cubes off-map.
+               With corner + trigger, the junction crossers (cubes 0, 1) wait at a turn point and swing in
+               when the drone approaches (see step()).
   transparent  False: all shelves opaque.  True: each shelf is see-through for the camera with p = 0.5
                (the lidar still sees it and reports which returns are transparent).
   time_cost    per-step time penalty: 0.03 (normal) or 0.10 (heavy: waiting / slow detours are not free).
@@ -54,7 +59,8 @@ class SharedWarehouseEnv:
                  transparent=False, time_cost=0.03, r_peek=0.0, yaw_fixed=False, auto_reset=True,
                  seed=0, track_grid=False, vmax=1.2, o_speed=(0.5, 1.5), wmax=0.8, no_look=False,
                  pbrs=0.0, pbrs_gamma=0.99, prox_mode="full", corner_mode="timed", p_corner=0.8,
-                 trig_dist=(3.5, 4.5), trig_delay=(-0.5, 4.0), r_coll=10.0, no_side=False, **_):
+                 trig_dist=(3.5, 4.5), trig_delay=(-0.5, 4.0), r_coll=10.0, no_side=False,
+                 movers="lanes", mover_active=(1, 1, 1, 1, 1), freq_mult=(0.8, 1.2), **_):
         self.B, self.dev, self.K = num_envs, torch.device(device), K
         self.fov_half = math.radians(fov_deg) / 2
         self.cam_range, self.n_rays, self.lidar_range = cam_range, n_rays, lidar_range
@@ -114,6 +120,18 @@ class SharedWarehouseEnv:
         self.lane_vert = torch.tensor([True, True, True, True, False], device=self.dev)[:K]
         self.lane_c = torch.tensor([-2.0, -2.0, 2.0, 2.0, 2.6], device=self.dev)[:K]
         self.lane_L = torch.tensor([5.1, 5.1, 5.1, 5.1, 7.0], device=self.dev)[:K]   # half length
+        # canonical movers (shared benchmark, BENCHMARK_SPEC.md): center + amplitude * sin(phase + w0 * mult * t)
+        assert movers in ("lanes", "canonical")
+        self.movers, self.freq_mult = movers, tuple(freq_mult)
+        self.c_center = torch.tensor([[-2, 0], [2, 0], [0, 0.1], [-2, 3], [2, 3]], device=self.dev, dtype=torch.float)[:K]
+        self.c_amp = torch.tensor([[0, 3.1], [0, 3.1], [4.5, 0], [0, 0.7], [0, 0.7]], device=self.dev, dtype=torch.float)[:K]
+        self.c_w0 = torch.tensor([0.70, 0.85, 0.45, 0.60, 0.75], device=self.dev)[:K]
+        self.c_park = torch.stack([torch.full((K,), 100.0, device=self.dev),
+                                   100.0 + 2.0 * torch.arange(K, device=self.dev)], -1)   # far outside the map
+        self.active = torch.tensor(mover_active, dtype=torch.bool, device=self.dev)[:K]
+        # which movers the corner / trigger factor drives: junction crossers (lanes: 0, 2; canonical: 0, 1)
+        self.corner_pick = torch.tensor([True, True, False, False, False] if movers == "canonical" else
+                                        [True, False, True, False, False], device=self.dev)[:K]
         self.obs_dim = 8 + 2 * n_rays + 5 * K
         self.reset(torch.ones(B, dtype=torch.bool, device=self.dev))
 
@@ -121,7 +139,19 @@ class SharedWarehouseEnv:
         return torch.rand(*shape, generator=self.g, device=self.dev)
 
     # ------------------------------------------------------------------ obstacles
-    def _obs_kinematics(self):
+    def _obs_kinematics(self, time=None):
+        if self.movers == "canonical":
+            time = self.t.float() * self.dt if time is None else time
+            ang = self.c_phase + self.c_omega * time[:, None]
+            pos = self.c_center[None] + self.c_amp[None] * ang.sin()[..., None]
+            vel = self.c_amp[None] * (self.c_omega * ang.cos())[..., None]
+            rest = self.c_center[None] + self.c_amp[None] * self.c_side[..., None]   # waiting at its turn point
+            pos = torch.where(self.dormant[..., None], rest, pos)
+            vel = torch.where(self.dormant[..., None], torch.zeros_like(vel), vel)
+            off = ~self.active[None, :, None]
+            self.o_pos = torch.where(off, self.c_park[None].expand_as(pos), pos)
+            self.o_vel = torch.where(off, torch.zeros_like(vel), vel)
+            return
         L = self.lane_L[None]
         u = torch.remainder(self.o_s + L, 4 * L)
         along = L - (u - 2 * L).abs()                                   # triangle wave in [-L, L]
@@ -151,11 +181,28 @@ class SharedWarehouseEnv:
         s_align = s_c - speed * t_c
         aligned = torch.zeros(B, K, dtype=torch.bool, device=self.dev)
         if self.corner:
-            pick = torch.tensor([True, False, True, False, False], device=self.dev)[:K]
-            aligned = pick[None] & (self._rand(B, K) < self.p_corner)
+            aligned = self.corner_pick[None] & (self._rand(B, K) < self.p_corner)
         s0 = torch.where(aligned, s_align, s_rand)
         dormant = torch.zeros(B, K, dtype=torch.bool, device=self.dev)
-        if self.corner and self.corner_mode == "trigger":
+        if self.movers == "canonical":
+            phase = self._rand(B, K) * 2 * math.pi
+            lo, hi = self.freq_mult
+            omega = self.c_w0[None] * (lo + self._rand(B, K) * (hi - lo))
+            c_side = torch.where(self._rand(B, K) < 0.5, -1.0, 1.0)
+            self.c_phase = torch.where(m2, phase, getattr(self, "c_phase", phase))
+            self.c_omega = torch.where(m2, omega, getattr(self, "c_omega", omega))
+            self.c_side = torch.where(m2, c_side, getattr(self, "c_side", c_side))
+            inf = torch.full((B, K), float("inf"), device=self.dev)
+            self.c_release = torch.where(m2, inf, getattr(self, "c_release", inf))
+            if self.corner and self.corner_mode == "trigger":
+                dormant = aligned & self.active[None]
+                lo, hi = self.trig_dist
+                trig_d = lo + self._rand(B, K) * (hi - lo)
+                lo, hi = self.trig_delay
+                delta = lo + self._rand(B, K) * (hi - lo)
+                self.trig_d = torch.where(m2, trig_d, getattr(self, "trig_d", trig_d))
+                self.trig_delta = torch.where(m2, delta, getattr(self, "trig_delta", delta))
+        elif self.corner and self.corner_mode == "trigger":
             dormant = aligned
             s0 = torch.where(dormant, torch.where(dirn, -L, L), s0)          # parked at the aisle end it comes from
             lo, hi = self.trig_dist
@@ -277,6 +324,29 @@ class SharedWarehouseEnv:
             wcmd = torch.zeros_like(wcmd)
         else:
             self.yaw = wrap(self.yaw + wcmd * self.dt)
+        if self.movers == "canonical":
+            now = (self.t + 1).float() * self.dt
+            if self.corner and self.corner_mode == "trigger":
+                # armed crosser waits at its turn point; once the drone is within trig_d of that junction it
+                # waits a bit more, then swings so it crosses the central aisle delta s after the drone's
+                # nominal arrival (a quarter period after leaving the turn point)
+                fire = self.dormant & torch.isinf(self.c_release) & \
+                    (self.pos[:, 0:1] >= self.c_center[None, :, 0] - self.trig_d)
+                quarter = (math.pi / 2) / self.c_omega
+                wait = (self.trig_d / (0.92 * self.vmax) + self.trig_delta - quarter).clamp(min=0.0)
+                self.c_release = torch.where(fire, now[:, None] + wait, self.c_release)
+                go = self.dormant & (now[:, None] >= self.c_release)
+                self.c_phase = torch.where(go, self.c_side * (math.pi / 2) - self.c_omega * now[:, None], self.c_phase)
+                self.dormant = self.dormant & ~go
+            self._obs_kinematics(now)
+            self.t = self.t + 1
+        else:
+            self._step_lanes()
+
+        rel = self.o_pos - self.pos[:, None, :]
+        return self._finish_step(a, wcmd, rel)
+
+    def _step_lanes(self):
         if self.corner and self.corner_mode == "trigger":
             fire = self.dormant & (self.pos[:, 0:1] >= self.lane_c[None] - self.trig_d)
             if fire.any():
@@ -290,7 +360,7 @@ class SharedWarehouseEnv:
         self._obs_kinematics()
         self.t = self.t + 1
 
-        rel = self.o_pos - self.pos[:, None, :]
+    def _finish_step(self, a, wcmd, rel):
         d_dyn = rel.norm(dim=-1)
         coll_dyn = (d_dyn < self.r_ego + self.r_dyn).any(-1)
         r = self.rects

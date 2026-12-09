@@ -28,9 +28,16 @@ TRIG_RULES = ("react_mem", "wait2", "wait4", "wait6", "peek", "peek_opq", "oracl
 
 
 @torch.no_grad()
-def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, look_yaw=1.3, **kw):
+def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, look_yaw=1.3, planner="stop", dwa_margin=0.1, y_ref=0.0, **kw):
+    """planner "stop": brake when a remembered obstacle is predicted to come close (original rules).
+    planner "dwa": pick the best safe velocity among the shared benchmark's rule candidates (forward
+    0/0.35/0.7/1.1 x lateral -0.7..0.7 m/s), so the drone can side-step an oncoming mover."""
     env = make_env(CONDITIONS[scene], n, device, seed, auto_reset=False, **kw)
-    cruise = 0.92 * env.vmax
+    cand = torch.cartesian_prod(torch.tensor([0.0, 0.35, 0.7, 1.1], device=device),
+                                torch.tensor([-0.7, -0.35, 0.0, 0.35, 0.7], device=device))   # (20, 2) world m/s
+    cruise = 0.92 * 1.2                                  # 1.104 m/s (2D and 3D alike)
+    is3d = getattr(env, "is3d", False)
+    act_dim = getattr(env, "act_dim", 3)
     K = env.K
     active = torch.ones(n, dtype=torch.bool, device=device)
     out = {k: torch.zeros(n, dtype=torch.bool, device=device) for k in ("success", "coll_dyn", "coll_stat", "timeout")}
@@ -49,11 +56,15 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
     left_tr = (~env.opaque).gather(1, env.occl_idx[:, 1][None].expand(n, -1))
     right_tr = (~env.opaque).gather(1, env.occl_idx[:, 0][None].expand(n, -1))
     for _ in range(env.max_steps):
-        # ---- perception -> memory
+        # ---- perception -> memory (rules plan in the horizontal plane; the 3D drone holds 1.2 m altitude)
+        P, G = env.pos[:, :2], env.goal[:, :2]
+        OP, OV = env.o_pos[..., :2], env.o_vel[..., :2]
         vis = env._visibility()
         if rule == "sham_peek":
             vis = vis & ~(env.yaw.abs() > 0.6)[:, None]                  # sideways views are thrown away
-        if rule == "sham_fwd":                                           # see exactly what a goal-facing camera sees
+        if rule == "sham_fwd" and is3d:
+            vis = env._visibility(yaw=torch.atan2(G[:, 1] - P[:, 1], G[:, 0] - P[:, 0]))
+        elif rule == "sham_fwd":                                         # see exactly what a goal-facing camera sees
             rel = env.o_pos - env.pos[:, None, :]
             gdir = env.goal - env.pos
             fwd = torch.atan2(gdir[:, 1], gdir[:, 0])
@@ -61,16 +72,16 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
             vis = (rel.norm(dim=-1) <= env.cam_range) & in_fwd & ~env._los_blocked()
         if rule == "oracle":
             vis = (env.o_pos - env.pos[:, None, :]).norm(dim=-1) <= 4.0
-        m_pos = torch.where(vis[..., None], env.o_pos, m_pos)
-        m_vel = torch.where(vis[..., None], env.o_vel, m_vel)
+        m_pos = torch.where(vis[..., None], OP, m_pos)
+        m_vel = torch.where(vis[..., None], OV, m_vel)
         m_age = torch.where(vis, torch.zeros_like(m_age), m_age + env.dt)
         mem = mem_s if (rule == "react_mem" or peeking or wait_s > 0) else 0.0
         known = m_age <= mem + 1e-6
         # ---- nominal velocity along the central aisle
-        gd = env.goal - env.pos
+        gd = G - P
         v = gd / gd.norm(dim=-1, keepdim=True).clamp(min=1e-6) * cruise
-        v[:, 1] = v[:, 1] + (-1.0 * env.pos[:, 1]).clamp(-0.5, 0.5)
-        before = jx[None] - env.pos[:, 0:1]                                # (n,2) distance to junction centre
+        v[:, 1] = v[:, 1] + (-1.0 * P[:, 1]).clamp(-0.5, 0.5)
+        before = jx[None] - P[:, 0:1]                                # (n,2) distance to junction centre
         inside = (before.abs() < 0.55).any(-1)                             # in an obstacle lane band
         yaw_t = torch.zeros_like(env.yaw)
         hold = torch.zeros(n, dtype=torch.bool, device=device)
@@ -99,15 +110,34 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
             pending = (before > 0.55) & (before < 3.0) & (looked < 2)
             vx_cap = torch.where(pending, (1.2 * (before - 0.7)).clamp(min=0.0), torch.full_like(before, 9.0)).min(-1).values
             v[:, 0] = torch.minimum(v[:, 0], vx_cap)
-        if rule != "blind":
-            p = env.pos[:, None, None, :] + v[:, None, None, :] * tt[None, None, :, None]
+        if rule != "blind" and planner == "dwa":
+            o = (m_pos + m_vel * m_age[..., None])[:, :, None, :] + m_vel[:, :, None, :] * tt[None, None, :, None]
+            p = P[:, None, None, :] + cand[None, :, None, :] * tt[None, None, :, None]            # (n, C, T, 2)
+            dd = (p[:, :, None] - o[:, None]).norm(dim=-1).min(-1).values                      # (n, C, K)
+            dd = torch.where(known[:, None, :], dd, torch.full_like(dd, 9.0)).min(-1).values    # (n, C)
+            ps = p[:, :, :16, None, :]                                                         # 1.5 s, static
+            rc = env.rects[:, None, None]
+            m = env.r_ego + 0.05
+            hit = ((ps[..., 0] > rc[..., 0] - m) & (ps[..., 0] < rc[..., 1] + m) &
+                   (ps[..., 1] > rc[..., 2] - m) & (ps[..., 1] < rc[..., 3] + m)).any(-1).any(-1)
+            feas = cand[None, :, 0] <= v[:, 0:1] + 1e-6                     # respects the peek / wait braking cap
+            safe = (dd > env.r_ego + env.r_dyn + dwa_margin) & ~hit & feas
+            yend = P[:, 1:2] + cand[None, :, 1] - y_ref               # keep to the y_ref lane
+            score = cand[None, :, 0] - 0.5 * yend.abs() - 0.05 * cand[None, :, 1].abs()
+            fallback = -1e6 + dd.clamp(max=5.0) - 1e3 * hit.float()          # no safe option: keep max clearance
+            v = cand[torch.where(safe, score, fallback).argmax(-1)]
+            v = torch.where(hold[:, None], torch.zeros_like(v), v)
+        elif rule != "blind":
+            p = P[:, None, None, :] + v[:, None, None, :] * tt[None, None, :, None]
             o = (m_pos + m_vel * m_age[..., None])[:, :, None, :] + m_vel[:, :, None, :] * tt[None, None, :, None]
             close = ((p - o).norm(dim=-1).min(-1).values < env.r_ego + env.r_dyn + 0.35) & known
             stop = (close.any(-1) & ~inside) | hold
             v = torch.where(stop[:, None], torch.zeros_like(v), v)
-        a = torch.zeros(n, 3, device=device)
+        a = torch.zeros(n, act_dim, device=device)
         a[:, :2] = (v / env.vmax).clamp(-1, 1)
-        a[:, 2] = (-(env.yaw - yaw_t) * 2).clamp(-1, 1)
+        if is3d:                                                         # altitude hold at 1.2 m
+            a[:, 2] = ((1.2 - env.pos[:, 2]) * 2.0 / env.vzmax).clamp(-1, 1)
+        a[:, -1] = (-(env.yaw - yaw_t) * 2).clamp(-1, 1)
         _, rew, done, info = env.step(a)
         ret += (rew - info["shaping"]) * active.float()
         for k in out:
@@ -117,7 +147,7 @@ def run(scene, rule, n=2048, seed=12345, device="cuda", mem_s=3.0, horizon=3.0, 
         if not active.any():
             break
     s = out["success"]
-    return dict(scene=scene, rule=rule, **{k: v.float().mean().item() for k, v in out.items()},
+    return dict(scene=scene, rule=rule, planner=planner, **{k: v.float().mean().item() for k, v in out.items()},
                 t_goal=t_end[s].mean().item() if s.any() else float("nan"), look_s=(look_steps * env.dt).mean().item(), ret=ret.mean().item())
 
 

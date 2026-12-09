@@ -19,7 +19,7 @@ def evaluate(ckpt, n=2048, seed=12345, device="cuda", scene_override=None):
     c = torch.load(ckpt, map_location=device)
     cfg = dict(c["cfg"]); cfg.update(scene_override or {})
     env = make_env(cfg, n, device, seed, auto_reset=False)
-    pol = Policy(c["obs_dim"], recurrent=cfg["recurrent"]).to(device)
+    pol = Policy(c["obs_dim"], act_dim=c.get("act_dim", 3), recurrent=cfg["recurrent"]).to(device)
     pol.load_state_dict(c["state"], strict=False); pol.eval()   # train2 checkpoints carry extra critic/aux heads
     obs = env.observe(); h = pol.init_h(n, device)
     first = torch.ones(n, dtype=torch.bool, device=device)

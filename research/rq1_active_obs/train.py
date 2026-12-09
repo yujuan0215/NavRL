@@ -12,6 +12,7 @@ import torch
 import torch.nn as nn
 from warehouse_env import WarehouseEnv
 from shared_env import SharedWarehouseEnv
+from shared_env3d import SharedWarehouseEnv3D
 
 CONDITIONS = {
     "oracle_ff":   dict(obs_mode="oracle", recurrent=False, r_obs=0.0, fov=90.0),
@@ -68,11 +69,43 @@ CONDITIONS["sh90_trig_fix"] = dict(CONDITIONS["sh90_trig"], yaw_fixed=True)
 CONDITIONS["sh90_trig_rc20"] = dict(CONDITIONS["sh90_trig"], r_coll=20.0)
 CONDITIONS["sh90_trig_rc20_fix"] = dict(CONDITIONS["sh90_trig_rc20"], yaw_fixed=True)
 CONDITIONS["sh90_trig_rc20_pbrs1"] = dict(CONDITIONS["sh90_trig_rc20"], pbrs=1.0)
+# scenario tiers on the shared map with the shared benchmark's sinusoidal movers (simple -> hard);
+# drone, sensing and reward as in sh90_trig (waiting is free). sc_* = 160 deg, sc90_* = 90 deg.
+_SC = dict(CONDITIONS["sh_base"], movers="canonical", prox_mode="speed")
+_TIERS = {
+    "static":     dict(mover_active=(0, 0, 0, 0, 0)),                       # shelves only
+    "cross":      dict(mover_active=(1, 1, 0, 0, 0)),                       # the two junction crossers only
+    "canon":      dict(),                                                   # all five shared-benchmark movers
+    "canon_trig": dict(corner=True, corner_mode="trigger", p_corner=0.5),   # crossers wait for the drone
+    "hard":       dict(corner=True, corner_mode="trigger", p_corner=0.5, freq_mult=(1.2, 1.6)),  # + faster
+}
+for _n, _kw in _TIERS.items():
+    CONDITIONS[f"sc_{_n}"] = dict(_SC, **_kw)
+    CONDITIONS[f"sc90_{_n}"] = dict(_SC, fov=90.0, **_kw)
+    CONDITIONS[f"sc90_{_n}_fix"] = dict(_SC, fov=90.0, yaw_fixed=True, **_kw)
+# ---- 3D version (shared_env3d.py, PLAN_3D.md): 90 deg camera baseline, benchmark-aligned geometry / limits
+_S3 = dict(env="shared3d", obs_mode="mask", recurrent=True, r_obs=0.0, fov=90.0, prox_mode="speed")
+_S3_SCENES = {
+    "static":    dict(movers="canonical", mover_active=(0, 0, 0, 0, 0)),
+    "lane_base": dict(movers="lanes"),
+    "lane_trig": dict(movers="lanes", corner=True, corner_mode="trigger", p_corner=0.5),
+    "cross":     dict(movers="canonical", mover_active=(1, 1, 0, 0, 0)),
+    "canon":     dict(movers="canonical"),
+    "canon_trig": dict(movers="canonical", corner=True, corner_mode="trigger", p_corner=0.5),
+}
+for _n, _kw in _S3_SCENES.items():
+    CONDITIONS[f"s3_{_n}"] = dict(_S3, **_kw)
+    CONDITIONS[f"s3_{_n}_fix"] = dict(_S3, yaw_fixed=True, **_kw)
 SHARED_KEYS = ("corner", "transparent", "time_cost", "r_peek", "yaw_fixed", "vmax", "o_speed", "wmax", "no_look",
-               "pbrs", "prox_mode", "corner_mode", "p_corner", "trig_dist", "trig_delay", "r_coll", "no_side")
+               "pbrs", "prox_mode", "corner_mode", "p_corner", "trig_dist", "trig_delay", "r_coll", "no_side",
+               "movers", "mover_active", "freq_mult")
 
 
 def make_env(cfg, num_envs, device, seed, **kw):
+    if cfg.get("env") == "shared3d":
+        args = {k: cfg[k] for k in SHARED_KEYS if k in cfg}
+        args.update(kw)
+        return SharedWarehouseEnv3D(num_envs, device, fov_deg=cfg["fov"], obs_mode=cfg["obs_mode"], seed=seed, **args)
     if cfg.get("env") == "shared":
         args = {k: cfg[k] for k in SHARED_KEYS if k in cfg}
         args.update(kw)
@@ -113,7 +146,7 @@ def train(args):
     torch.manual_seed(args.seed)
     dev = torch.device(args.device)
     env = make_env(cfg, args.num_envs, dev, args.seed)
-    pol = Policy(env.obs_dim, recurrent=cfg["recurrent"]).to(dev)
+    pol = Policy(env.obs_dim, act_dim=getattr(env, "act_dim", 3), recurrent=cfg["recurrent"]).to(dev)
     opt = torch.optim.Adam(pol.parameters(), lr=args.lr, eps=1e-5)
     T, B = args.horizon, args.num_envs
     out = os.path.join(args.out, f"{args.cond}_s{args.seed}")
@@ -128,7 +161,7 @@ def train(args):
         h0 = h.clone()
         bo = torch.zeros(T, B, env.obs_dim, device=dev)
         bf = torch.zeros(T, B, dtype=torch.bool, device=dev)
-        ba = torch.zeros(T, B, 3, device=dev)
+        ba = torch.zeros(T, B, getattr(env, "act_dim", 3), device=dev)
         blp = torch.zeros(T, B, device=dev)
         bv = torch.zeros(T, B, device=dev)
         br = torch.zeros(T, B, device=dev)
@@ -192,9 +225,9 @@ def train(args):
                   f"succ {rec['succ']:.3f} coll {rec['coll']:.3f} ent {s[2]:.2f} "
                   f"{rec['wall']:.0f}s", flush=True)
         if args.save_every and (it + 1) % args.save_every == 0 and it + 1 < args.iters:
-            torch.save(dict(state=pol.state_dict(), cond=args.cond, cfg=cfg, obs_dim=env.obs_dim),
+            torch.save(dict(state=pol.state_dict(), cond=args.cond, cfg=cfg, obs_dim=env.obs_dim, act_dim=getattr(env, "act_dim", 3)),
                        os.path.join(out, f"policy_it{it + 1}.pt"))
-    torch.save(dict(state=pol.state_dict(), cond=args.cond, cfg=cfg, obs_dim=env.obs_dim),
+    torch.save(dict(state=pol.state_dict(), cond=args.cond, cfg=cfg, obs_dim=env.obs_dim, act_dim=getattr(env, "act_dim", 3)),
                os.path.join(out, "policy.pt"))
 
 
