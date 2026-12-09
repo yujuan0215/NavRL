@@ -1,6 +1,6 @@
 # Apply the shared experiment specifications
 
-Keep your research code, main program, algorithm, model, training and evaluation entry points. Use the [common specification table](BENCHMARK_SPEC.md#common-specification-table) to align **experimental conditions**. The warehouse runner is an optional reference for checking those conditions.
+Keep your research code, main program, algorithm, model, training and evaluation entry points. Use the [common specification table](BENCHMARK_SPEC.md#common-specification-table) to align **experimental conditions**. Reuse the validated code and configuration below wherever their dependencies and interfaces fit your pipeline. The warehouse runner is also available as a reference for checking those conditions.
 
 ## 1. Assess compatibility before changing your pipeline
 
@@ -9,15 +9,128 @@ Keep your research code, main program, algorithm, model, training and evaluation
 - Check whether an adapter preserves the information, units, and control authority your checkpoint expects. Changes to sensor ordering, channels, latency or visibility, action scaling, and dynamics can change policy behavior even if checkpoint shapes match.
 - Bring substantial retraining costs or conflicts with a research objective to the group. Keep the current implementation reproducible while discussion is pending.
 
-## 2. Reuse definitions through your own main program
+## 2. Inspect both revisions in separate worktrees
 
-| Need | Where to look | What to carry over |
+Run this from your research clone after the shared branch is published. Set `RESEARCH_BASE` to the branch or exact commit you use. A local branch includes your committed local work. Choose unused sibling directories and an unused integration branch name.
+
+```bash
+git status --short --branch
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+git fetch origin refs/heads/feat/shared-benchmark:refs/remotes/origin/feat/shared-benchmark
+SHARED_COMMIT="$(git rev-parse --verify 'origin/feat/shared-benchmark^{commit}')"
+
+RESEARCH_BASE=origin/research/tsaiying-active-probe  # example; choose your own ref
+BASE_COMMIT="$(git rev-parse --verify "${RESEARCH_BASE}^{commit}")"
+REFERENCE_WT="$(dirname "$REPO_ROOT")/navrl-shared-reference"
+INTEGRATION_WT="$(dirname "$REPO_ROOT")/navrl-common-spec-v1"
+
+git worktree add --detach "$REFERENCE_WT" "$SHARED_COMMIT"
+git worktree add -b integrate/common-spec-v1 "$INTEGRATION_WT" "$BASE_COMMIT"
+git worktree list
+git -C "$REFERENCE_WT" show HEAD:docs/BENCHMARK_SPEC.md
+git -C "$INTEGRATION_WT" status --short --branch
+```
+
+Your existing research checkout stays open alongside the detached reference and writable integration worktrees. Give your coding agent the two new worktree paths and both commit IDs. If you already have the shared revision locally, resolve `feat/shared-benchmark` or the exact SHA in place of the remote ref. To refresh the example research ref first, use `git fetch origin refs/heads/research/tsaiying-active-probe:refs/remotes/origin/research/tsaiying-active-probe`. A worktree starts from a commit, so save any intended research edits on your own branch before using them as an integration base.
+
+### Selective import and a minimal example
+
+Run these examples from the integration worktree in the same shell. Choose the imports you need. Review the existing paths first. A restore replaces any same-path file present in the shared revision, including local edits. `--overlay` preserves research files that are absent from that revision. Where paths collide, inspect the reference worktree and bring the needed code into a research-owned module deliberately.
+
+```bash
+cd "$INTEGRATION_WT"
+git status --short -- benchmark/
+git ls-files -- benchmark/
+```
+
+Import the actual sensor and scenario helpers for a compatible PyTorch pipeline, add the velocity implementation and its sibling dependency, or import the coordinated configuration directory. These are independent examples, and the velocity example includes `layout.py` because `controllers.py` imports it.
+
+```bash
+# Sensor and scenario helpers
+git restore --source="$SHARED_COMMIT" --worktree --overlay -- benchmark/sensor.py benchmark/layout.py
+
+# Minimal velocity-envelope adoption
+git restore --source="$SHARED_COMMIT" --worktree --overlay -- benchmark/controllers.py benchmark/layout.py benchmark/config/limits/reference.yaml
+
+# Optional full set of shared configuration groups
+git restore --source="$SHARED_COMMIT" --worktree --overlay -- benchmark/config/
+
+git status --short
+git diff -- benchmark/
+```
+
+For the velocity example, read the imported limits YAML using your existing config loader. Bind `limit_velocity` at your existing flight-control boundary, after converting the requested action to world-frame velocity in m/s. Ensure `controllers.py` resolves the imported sibling `layout.py` rather than another package of that name. A command of `(2.0, 0.0, 0.8)` should reach flight control as approximately `(1.303840481, 0.0, 0.45)`. Confirm the whole checklist before calling a run canonical.
+
+Worktree-only restore can create untracked files. Review them directly, then stage only the intended paths and review `git diff --cached`. Record the source paths and `SHARED_COMMIT` for imports, along with any adaptations. Prefer this approach when keeping your own main program, policy or environment. A full merge may make sense if your team intends to maintain the entire shared runner, environment and tooling in the research branch. Agree on that scope, review the dependency and path conflicts on a separate integration branch, and check the original research workflow and checkpoints before adopting the merge.
+
+## 3. Shared component inventory
+
+**Direct** means the file or named helper can be reused with the stated dependencies and input contract. **Adapt** means it needs plumbing or a coupled dependency set. **Reference** means it is useful as a comparison, example or diagnostic, or can be run intact for its original purpose.
+
+| Repository-relative paths | Purpose and dependencies | Reuse and checkpoint implications |
 | --- | --- | --- |
-| Resolved defaults | [`benchmark/config/benchmark.yaml`](../benchmark/config/benchmark.yaml) and its per-topic YAMLs | Use the YAMLs as input or mirror their resolved values in your existing config. Keep any overrides in your experiment config and log the differences. |
-| Sensing | [`benchmark/sensor.py`](../benchmark/sensor.py) and [`benchmark/reference_env.py`](../benchmark/reference_env.py) | Reuse or check the ray generation, yaw transform, and depth and moving-slot semantics. Use your simulator for static intersection distances. |
-| Geometry and case replay | [`benchmark/layout.py`](../benchmark/layout.py) and [`benchmark/warehouse_env.py`](../benchmark/warehouse_env.py) | Reuse the scenario YAML, motion equation, swept tests, and terminal predicates. Replay saved phases and frequencies. This reference uses one UAV and five prescribed movers. |
-| Flight | Hummingbird, Lee and the [corrected actuator files](BENCHMARK_SPEC.md#common-specification-table) | Check the actuator **actually imported** by your main program. Use the horizontal norm and vertical clamp in [`benchmark/controllers.py`](../benchmark/controllers.py), or enforce equivalent bounds at your flight-control interface. |
-| Evaluation | [`benchmark/run.py`](../benchmark/run.py) | Use identical terminal precedence and denominators. Export equivalent episode records, including sampled clearances and outcome flags. |
+| `benchmark/config/benchmark.yaml` | Composes the shared configuration groups. Resolving it as written uses Hydra and OmegaConf. | **Direct** as a complete config set. A different config system can consume the same resolved values through an adapter. |
+| `benchmark/config/sensor/reference.yaml`, `benchmark/config/information/reference.yaml` | Geometry, range, sensing protocol and information-setting defaults. The runner validates the canonical ray grid and slot capacity. Information metadata documents assumptions, with enforcement in the applicable sensor or method. | **Direct** values, **adapt** enforcement and observation packing. Changes to visibility, ordering, features or privileges may alter behavior or require retraining even when tensor shapes stay the same. |
+| `benchmark/config/limits/reference.yaml`, `benchmark/config/simulation/reference.yaml` | World-velocity envelope and simulator/timing settings used by the runner and environment. | **Direct** values, **adapt** application at the action and physics boundaries. Different command saturation or time bases can change trained behavior. |
+| `benchmark/config/scenario/reference.yaml`, `benchmark/config/evaluation/reference.yaml` | Warehouse geometry, scripted motion and terminal thresholds, plus the pilot seeds and evaluation defaults. Uses the realized case bank, reset and scoring wired by the runner and warehouse. | **Direct** data, **adapt** scene creation, reset and metric mapping. Eval-only changes do not alter checkpoint structure. They can shift the task distribution and comparability. |
+| `benchmark/config/rule/reference.yaml` | Settings for the reference rule policy and its candidate commands. | **Reference** for other methods. Use with the matching rule controller, without imposing its discrete candidates on learned policies. |
+| `benchmark/sensor.py` | PyTorch ray grid, yaw rotation, AABB intersections, nearest-hit depth, dynamic visibility and legacy depth packing. `sense` expects world ray inputs, static hit distances and a nonempty batch of moving boxes with the shared width. `legacy_depth` assumes the historical angular grid. | **Direct** ray and geometry helpers on matching tensors. **Adapt** input/output binding to the simulator and the actor. A zero-moving-box scene needs explicit handling in the caller. Compare depth encoding, feature layout and visibility before running old weights. |
+| `benchmark/layout.py` | Swept segment-box tests, obstacle motion and terminal predicates. The math helpers use PyTorch tensors. `configure` populates module globals from the shared config. | **Direct** math helpers. **Adapt** configuration and imports for environment reuse. Configure before importing `warehouse_env.py` and avoid rebinding the globals to another active scene. Scenario or terminal changes affect evaluation comparisons and may affect the training distribution. |
+| `benchmark/controllers.py` | PyTorch velocity clamp and reference rule policy. Imports sibling `layout`. `RuleController` also needs configured layout and matching observation fields. | **Direct** clamp with its sibling import and world-velocity contract. **Reference** rule policy unless adopting that exact method. Compare applied commands before treating a checkpoint as behaviorally compatible. |
+| `benchmark/navrl_visibility.py` | Historical visibility adapter using simulator state, the legacy center-based mask, PyTorch, Isaac Lab ray casting, Warp and the NavRL `utils` module. | **Adapt** only for a matching historical environment and actor input contract. For canonical nearest-ray visibility reuse `benchmark/sensor.py`. Moving between these protocols can change policy inputs without changing tensor sizes. |
+| `benchmark/reference_env.py`, `benchmark/warehouse_env.py` | Base NavRL environment and concrete warehouse with scene, reset, motion, sensing and scoring. Requires started Kit, Isaac Lab, staged OmniDrones, PyTorch, NumPy, einops, TensorDict, TorchRL, the training `utils.py` and the shared helpers/config. | **Adapt** as a coupled environment for the matching single-UAV task. A member can keep their main program and instantiate the environment with the same setup order. Multi-UAV or different simulator code can reuse the pure helpers and case data. A previously trained policy may need fine-tuning or retraining after an environment change. |
+| `benchmark/run.py` | Composes benchmark/training configs, prepares imports, replays case banks, dispatches methods, writes episodes and aggregates evaluation results. Depends on the paired environment and runtime above, Hydra/OmegaConf and the matching training config and policy utilities. | **Reference** as a runnable evaluator. The evaluation loop is coupled to the simulator and CLI. For your own main, reuse `layout.episode_outcomes` and match the case and scoring/output definitions. Checkpoint loading here follows the reference policy contract. |
+| `benchmark/reference_ppo.py` | Reference PPO architecture and loader-facing policy. Uses PyTorch, TorchRL, TensorDict, einops and NavRL training utilities/config. | **Reference**, directly usable with the matching architecture and inputs. An unrelated PPO checkpoint needs its original model and loader. Historical weights on canonical observations are a zero-shot transfer. |
+| `examples/__init__.py`, `examples/benchmark_controller.py` | Package marker and a runnable factory/reset/action example for the shared runner. Uses the runner’s config and canonical observation dictionary. | **Reference** for an optional adapter. No checkpoint needed for the example. |
+| `benchmark/test_protocol.py`, `benchmark/test_policy.py` | CPU contract checks with PyTorch and shared helpers. The policy test also uses Hydra, TorchRL, TensorDict, NavRL utilities and the bundled `quick-demos/ckpts/navrl_checkpoint.pt`. | **Direct** checks from the intact reference worktree. **Adapt** fixtures to verify your binding and actual checkpoint. The reference policy test establishes neither your loader compatibility nor physical flight. |
+
+### Simulator and runtime dependency sets
+
+| Repository-relative paths | Purpose and dependencies | Reuse and checkpoint implications |
+| --- | --- | --- |
+| `isaac-training/training/cfg/train.yaml`, `isaac-training/training/cfg/drone.yaml`, `isaac-training/training/cfg/ppo.yaml`, `isaac-training/training/cfg/wm.yaml`, `isaac-training/training/cfg/sim.yaml`, `isaac-training/training/scripts/utils.py` | Existing Hydra composition and NavRL math/model utilities. The runner binds the intended utilities as `utils`. | **Adapt** the imports when keeping your own main. Reuse the reference policy settings only for matching weights. Preserve your existing model and training config otherwise. |
+| `isaac-training/third_party/OmniDrones/` plus `benchmark/compat/isaac-training/third_party/OmniDrones/` | Vendored library and Isaac Sim 5.1 / Isaac Lab 2.3.2 overlay. The launcher stages the base and then the overlay. Directly relevant actuator, robot and controller files are listed below. | **Adapt** as a dependency set. Keep the import order, assets and verified actuator with matching simulator views. Copying just the corrected file into a different backend requires an audit of force submission and an actual flight check. Correcting dynamics can change behaviors learned with another backend. |
+| `scripts/navrl_benchmark.sh` | Bash reference launcher for the benchmark, runtime selection, overlay staging and Python paths. Needs both trees above and the configured Kit or Python environment. | **Direct** for the reference runner with the full tree. Use it as a **reference** for staging if your own main already runs under Kit. Record the runtime and effective imported actuator for comparability. |
+| `scripts/setup_benchmark_env.sh`, `benchmark/requirements.txt`, `benchmark/constraints-linux-x86_64.txt`, `benchmark/build-constraints.txt` | Optional native provisioning set for Linux x86_64, Python 3.11, uv, pinned packages and Isaac Lab sources. | **Direct** only for that optional setup. Use an existing working runtime when compatible. See the verification report for limits of native simulator testing. Checkpoints still need their original architecture and compatible runtime imports. |
+| `scripts/docker_validation_common.sh`, `scripts/validate_docker_kit_admin.sh`, `scripts/validate_docker_benchmark_admin.sh`, `scripts/setup_docker_admin.sh`, `scripts/migrate_nvidia_r580_admin.sh`, `scripts/rollback_nvidia_r615_admin.sh`, `docs/DOCKER_VALIDATION_RUNBOOK.md` | Administrator validation and host deployment/maintenance procedures for Docker, Kit, GPU access and drivers. | **Reference** for host operators. Ordinary research programs have no dependency on these scripts. Use existing runtime permissions. Changes to the host stack call for separate runtime verification. |
+
+<details>
+<summary>Exact Hummingbird dependency and compatibility overlay paths</summary>
+
+The base files supply the drone definition, USD and physical parameters, rotor model, Lee controller and velocity transform. The overlay supplies the verified multirotor force submission from `6b761c7`, supporting robot, view and simulator compatibility code, and shims for other OmniDrones task imports. The five warehouse smoke cases validate the Hummingbird path. Treat the other task shims as compatibility support and validate any other task separately.
+
+```text
+isaac-training/third_party/OmniDrones/omni_drones/robots/drone/hummingbird.py
+isaac-training/third_party/OmniDrones/omni_drones/robots/assets/usd/hummingbird.usd
+isaac-training/third_party/OmniDrones/omni_drones/robots/assets/usd/hummingbird.yaml
+isaac-training/third_party/OmniDrones/omni_drones/actuators/rotor_group.py
+isaac-training/third_party/OmniDrones/omni_drones/controllers/lee_position_controller.py
+isaac-training/third_party/OmniDrones/omni_drones/controllers/cfg/lee_controller_hummingbird.yaml
+isaac-training/third_party/OmniDrones/omni_drones/utils/torchrl/transforms.py
+
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/inv_pendulum/inv_pendulum_fly_through.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/inv_pendulum/inv_pendulum_track.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/isaac_env.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/payload/payload_fly_through.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/payload/payload_hover.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/payload/payload_track.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/platform/platform_track.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/single/nav.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/single/track.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/single/trackV1.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/envs/transport/transport_track.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/robots/config.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/robots/drone/dragon.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/robots/drone/multirotor.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/robots/robot.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/sensors/config.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/utils/torchrl/env.py
+benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/views/__init__.py
+```
+
+</details>
+
+The environment and evaluator currently share simulator startup, layout initialization and imports. For a different backend, reuse the tested sensor and layout functions and the shared data first. If several members need a standalone evaluator or a registry of independently configured scenes, discuss an explicit config argument and a simulator-independent episode-record interface before extracting anything.
 
 Hydra users can inspect the YAML defaults without starting Isaac Sim. From the platform checkout, choose a Python environment with Hydra and OmegaConf.
 
@@ -35,7 +148,7 @@ PY
 
 Keep lateral movement or a fixed side-peek route in the method’s own controller. Declare any map prior or waypoint access. If the policy controls a sensor separately, record its mounting frame, degrees of freedom and limits, update timing, and which information reaches its actor. For multi-UAV or world-model work, declare agent count, per-agent limits, assignments, communication, interactions and collisions, prediction inputs, and per-agent and team success. Agree on a named comparison variant and paired conditions before combining its results with others.
 
-## 3. Verify a minimal integration
+## 4. Verify a minimal integration
 
 1. Run the reference contract tests on a Python interpreter with PyTorch. From the platform checkout:
 
@@ -59,6 +172,13 @@ NAVRL_PYTHON=/isaac-sim/python.sh bash scripts/navrl_benchmark.sh smoke \
 ```
 
 A host administrator can run the full reference validation suite from the repository root with `sudo bash scripts/validate_docker_benchmark_admin.sh`. The [verification report](VERIFICATION_REPORT.md#corrected-shared-benchmark-gpu-flight-smokes-2026-12-07) records the completed five-case run. A member’s normal workflow uses its own interpreter and main program, with existing host access.
+
+## Checkpoint compatibility and retraining
+
+1. Record and keep the original checkpoint and its working config. Using your existing loader, try a strict load into the unchanged architecture. Missing keys, unexpected keys, or shape mismatches identify a structural incompatibility. Record the error and affected tensors.
+2. Compare what the policy receives and what the simulator applies before and after the change. Record shapes, ordering, units, frames, normalization, visibility and timing, action meaning and scaling, and the applied velocity limits. A successful load can still leave the policy with changed observations, actions, or dynamics.
+3. If a conversion preserves the checkpoint’s input and output meaning, test it on a short fixed case and compare actor inputs and applied commands against the original. If the test instead changes the policy’s operating conditions, label any inference result as a **zero-shot transfer**. Report behavioral discrepancies and any cost of fine-tuning or retraining before changing the model or training it. Preserve the original pipeline for comparison.
+
 
 ## Optional reference controller adapter
 
