@@ -96,9 +96,15 @@ _S3_SCENES = {
 for _n, _kw in _S3_SCENES.items():
     CONDITIONS[f"s3_{_n}"] = dict(_S3, **_kw)
     CONDITIONS[f"s3_{_n}_fix"] = dict(_S3, yaw_fixed=True, **_kw)
+# ---- batch 3D-B: flight corridor z in [0.9, 1.5] (movers cannot be overflown); canonical 160 deg sensor
+# (benchmark: -80..80 every 10 deg x 4 elevations) as the main setting, 90 deg as a named FOV variant
+for _n in ("lane_trig", "cross", "canon"):
+    for _fov, _tag in ((160.0, "s3z"), (90.0, "s3z90")):
+        CONDITIONS[f"{_tag}_{_n}"] = dict(CONDITIONS[f"s3_{_n}"], fov=_fov, z_bounds=(0.9, 1.5))
+        CONDITIONS[f"{_tag}_{_n}_fix"] = dict(CONDITIONS[f"s3_{_n}_fix"], fov=_fov, z_bounds=(0.9, 1.5))
 SHARED_KEYS = ("corner", "transparent", "time_cost", "r_peek", "yaw_fixed", "vmax", "o_speed", "wmax", "no_look",
                "pbrs", "prox_mode", "corner_mode", "p_corner", "trig_dist", "trig_delay", "r_coll", "no_side",
-               "movers", "mover_active", "freq_mult")
+               "movers", "mover_active", "freq_mult", "z_bounds")
 
 
 def make_env(cfg, num_envs, device, seed, **kw):

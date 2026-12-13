@@ -15,6 +15,9 @@ See PLAN_3D.md for the comparison with feat/shared-benchmark docs/BENCHMARK_SPEC
 Movers: "lanes" (the 2D scene's side-aisle patrols at z=1.2) or "canonical" (the benchmark's sinusoidal cubes,
 including the +-0.1 m vertical motion). corner/trigger, p_corner, mover_active, freq_mult, prox_mode, r_coll,
 time_cost, no_look, no_side behave as in shared_env.py. Not implemented here: transparent shelves, r_peek, pbrs.
+z_bounds (default 0.35-2.2, the benchmark envelope): (0.9, 1.5) is a flight corridor that the mover cubes
+(centre 1.2 +- 0.1 m, padded half-size 0.42 m) block completely, so they cannot be overflown or underflown
+(batch 3D-A showed RL otherwise climbs to z ~ 1.8 and passes over every mover).
 """
 import math
 import torch
@@ -54,7 +57,7 @@ class SharedWarehouseEnv3D:
                  seed=0, vmax=1.3038404810405297, vzmax=0.45, wmax=0.8, o_speed=(0.5, 1.5), no_look=False,
                  no_side=False, prox_mode="full", corner_mode="timed", p_corner=0.8, trig_dist=(3.5, 4.5),
                  trig_delay=(-0.5, 4.0), r_coll=10.0, movers="lanes", mover_active=(1, 1, 1, 1, 1),
-                 freq_mult=(0.8, 1.2), r_alt=0.02, pbrs=0.0, r_peek=0.0, transparent=False, **_):
+                 freq_mult=(0.8, 1.2), r_alt=0.02, pbrs=0.0, r_peek=0.0, transparent=False, z_bounds=(0.35, 2.2), **_):
         assert pbrs == 0 and r_peek == 0 and not transparent, "not implemented in the 3D env"
         assert corner_mode in ("timed", "trigger") and movers in ("lanes", "canonical")
         self.B, self.dev, self.K = num_envs, torch.device(device), K
@@ -66,6 +69,7 @@ class SharedWarehouseEnv3D:
         self.corner_mode, self.p_corner = corner_mode, p_corner
         self.trig_dist, self.trig_delay, self.r_coll, self.r_alt = tuple(trig_dist), tuple(trig_delay), r_coll, r_alt
         self.movers, self.freq_mult = movers, tuple(freq_mult)
+        self.z_lo, self.z_hi = z_bounds          # flight band; (0.9, 1.5) = corridor the 0.44 m cubes fully block
         self.alpha_h, self.alpha_z = 1 - math.exp(-dt / 0.4), 1 - math.exp(-dt / 0.3)
         self.r_ego, self.r_dyn, self.half = 0.20, 0.22, 0.22
         self.pad = self.r_ego + self.half                       # 0.42: padded cube half-size
@@ -269,7 +273,8 @@ class SharedWarehouseEnv3D:
         coll_dyn = (rel < self.pad).all(-1).any(-1)
         inside = ((p[:, None, :] > self.s_lo[:, :self.n_shelves] - self.r_ego) &
                   (p[:, None, :] < self.s_hi[:, :self.n_shelves] + self.r_ego)).all(-1).any(-1)
-        bx, by, z0, z1 = BOUNDS
+        bx, by = BOUNDS[0], BOUNDS[1]
+        z0, z1 = self.z_lo, self.z_hi
         out = (p[:, 0].abs() > bx) | (p[:, 1].abs() > by) | (p[:, 2] < z0) | (p[:, 2] > z1)
         return coll_dyn, inside | out
 

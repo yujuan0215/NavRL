@@ -1,4 +1,4 @@
-"""Batch 3D-A table (same metrics as the 2D runs) + free head vs locked head tests + 2D / rule references.
+"""Batch 3D-A / 3D-B table (same metrics as the 2D runs) + free head vs locked head tests + 2D / rule references.
 
 python summarize_3d.py [results_3d.jsonl] [results_3d_nolook.jsonl]
 """
@@ -42,7 +42,7 @@ def welch(x, y):
     return (st.mean(x) - st.mean(y)) / se if se > 0 else float("nan")
 
 
-conds = [c for s in ("static", "lane_base", "lane_trig", "cross", "canon") for c in (f"s3_{s}", f"s3_{s}_fix")]
+conds = sorted(g, key=lambda c: (c.replace("_fix", ""), c.endswith("_fix")))   # every condition in the file
 print("| cond | n | " + " | ".join(K) + " | no_look success | drop | 2D reference |")
 print("|" + "---|" * (len(K) + 5))
 for c in conds:
@@ -54,9 +54,9 @@ for c in conds:
           f" | {ms(sn)} | {drop} | {REF_2D.get(c, '')} |")
 
 print("\nWelch t, free head vs locked head:")
-for s in ("lane_base", "lane_trig", "cross", "canon"):
-    a, b = f"s3_{s}", f"s3_{s}_fix"
-    if a in g and b in g:
+for a in [c for c in conds if not c.endswith("_fix")]:
+    b = a + "_fix"
+    if b in g:
         print(f"  {a} vs {b}: " + ", ".join(f"{k} t={welch(vals(g, a, k), vals(g, b, k)):.2f}"
                                             for k in ("success", "ret", "look_side", "stop_frac", "t_goal")))
 print("\nPer-seed success:")
