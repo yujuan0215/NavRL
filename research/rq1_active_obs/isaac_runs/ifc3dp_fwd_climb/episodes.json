@@ -1,0 +1,67 @@
+[
+  {
+    "seed": 10000,
+    "steps": 627,
+    "duration_s": 10.112903225806452,
+    "mission_success": false,
+    "timeout": false,
+    "static_obstacle_collision": false,
+    "scripted_dynamic_obstacle_collision": true,
+    "uav_to_uav_collision": false,
+    "out_of_bounds": false,
+    "completed_stations": 0,
+    "uavs_at_base": 0,
+    "minimum_inter_uav_separation_m": null,
+    "path_length_by_uav_m": [
+      7.023524284362793
+    ],
+    "episode_complete": true,
+    "minimum_static_clearance_m": 0.7998239994049072,
+    "minimum_dynamic_clearance_m": 0.1814505010843277,
+    "final_position": [
+      0.4461,
+      -0.0002,
+      1.5
+    ],
+    "final_goal_distance_m": 6.061328670349431,
+    "altitude": {
+      "mean_mid": 1.5001197452229298,
+      "max": 1.5316,
+      "min": 1.2,
+      "frac_mid_in_collision_band": 1.0,
+      "median_abs_dz_mover_within_1m": 0.277,
+      "ticks_mover_within_1m": 16,
+      "max_x": 0.4461
+    },
+    "max_abs_yaw_rad": 0.0005,
+    "adapter": {
+      "cond": "s3p_lane_trig_fix",
+      "decisions": 102,
+      "ticks": 627,
+      "decision_gap_ticks": [
+        6,
+        7
+      ],
+      "goal_source": "final",
+      "goal_mismatch_ticks": 0,
+      "max_goal_mismatch_m": 0.0,
+      "lidar_bins_filled": null,
+      "obs_min": -1.3778226375579834,
+      "obs_max": 1.8903917074203491,
+      "max_visible": 2,
+      "sensor": "shared",
+      "z_bounds": [
+        0.9,
+        1.5
+      ],
+      "alt_filter_active_ticks": 597,
+      "max_vz_cut": 0.5131546854972839,
+      "test_action": [
+        0.6000000238418579,
+        0.0,
+        1.0,
+        0.0
+      ]
+    }
+  }
+]

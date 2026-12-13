@@ -54,6 +54,9 @@ def parse():
     p.add_argument('--shutdown-mode', choices=['default', 'graceful', 'fast'], default='fast')
     p.add_argument('--gui', action='store_true')
     p.add_argument('--label', default='')
+    p.add_argument('--dump-packets', type=int, default=0, metavar='STRIDE',
+                   help='test only: every STRIDE ticks save the raw policy packet with the simulator truth it was '
+                        'built from (drone state, sensor origin, mover centres / velocities) to packets/seed_N.pt')
     args = p.parse_args()
     args.headless = not args.gui
     args.allocator = None
@@ -156,12 +159,36 @@ def install_diagnostics(args, config):
 
     env_cls._reset_idx = reset_idx
     env_cls._compute_reward_and_done = compute_reward_and_done
+
+    if args.dump_packets:
+        orig_obs = env_cls._compute_state_and_obs
+
+        def compute_state_and_obs(self):
+            td = orig_obs(self)
+            if hasattr(self, '_rq1'):
+                k = self._rq1.setdefault('obs_calls', 0)
+                self._rq1['obs_calls'] = k + 1
+                if k % args.dump_packets == 0:
+                    ob = td['agents', 'observation']
+                    self._rq1.setdefault('packets', []).append(dict(
+                        call=k, ego=ob['ego'][0, 0].cpu(), depth=ob['depth'][0, 0].cpu(),
+                        dynamic=ob['dynamic'][0, 0].cpu(), dynamic_valid=ob['dynamic_valid'][0, 0].cpu(),
+                        origin=self.lidars[0].data.pos_w[0].cpu(), movers=self.dyn_obs_state[:, :3].cpu(),
+                        mover_vel=self.dyn_obs_vel.cpu()))
+            return td
+
+        env_cls._compute_state_and_obs = compute_state_and_obs
     orig_episode = mission_runner._episode
 
     def episode(args_, config_, env, flight, policy, ep, td):
         rq1_adapter.EPISODE_LOGS.clear()
         row = orig_episode(args_, config_, env, flight, policy, ep, td)
         tr = env._rq1
+        if tr.get('packets'):
+            pdir = args_.output_dir / 'packets'
+            pdir.mkdir(exist_ok=True)
+            torch.save(dict(packets=tr['packets'], lows=env._lows.cpu(), highs=env._highs.cpu(),
+                            box_width=width), pdir / f'seed_{row["seed"]}.pt')
         rows = tr['rows']
         x = [r[1] for r in rows]
         z = [r[3] for r in rows]
@@ -188,7 +215,10 @@ def install_diagnostics(args, config):
                          lidar_bins_filled=adapter.get('lidar_bins_filled'),
                          obs_min=min(adapter['obs_min']) if adapter.get('obs_min') else None,
                          obs_max=max(adapter['obs_max']) if adapter.get('obs_max') else None,
-                         max_visible=max(adapter.get('visible_counts') or [0])))
+                         max_visible=max(adapter.get('visible_counts') or [0]),
+                         sensor=adapter.get('sensor'), z_bounds=adapter.get('z_bounds'),
+                         alt_filter_active_ticks=adapter.get('alt_filter_active_ticks'),
+                         max_vz_cut=adapter.get('max_vz_cut'), test_action=adapter.get('test_action')))
         if args_.output_dir is not None:
             tdir = args_.output_dir / 'trajectories'
             tdir.mkdir(exist_ok=True)
@@ -219,15 +249,30 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=False)
     OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
     checkpoint = config.method.get('checkpoint')
+    try:
+        ckpt_cfg = torch.load(checkpoint, map_location='cpu', weights_only=True).get('cfg', {}) if checkpoint else {}
+    except Exception:   # tuples in cfg on older torch; our own trusted file
+        ckpt_cfg = torch.load(checkpoint, map_location='cpu', weights_only=False).get('cfg', {})
+    shared_sensor = ckpt_cfg.get('sensor', 'lidar') == 'shared'
+    trained_fov = float(ckpt_cfg.get('fov', 90.0))
+    grid_fov = float(config.sensor.horizontal[1] - config.sensor.horizontal[0])
+    reasons = ['dynamics: trained on first-order velocity lag (tau 0.4 s / 0.3 s), run on Hummingbird + Lee at 62 Hz']
+    if not shared_sensor:
+        reasons.append('static LiDAR: trained 360 deg static-only; here only the shared front depth fan '
+                       '(also returns moving cubes), other bins = no hit')
+    if abs(trained_fov - grid_fov) > 1e-6:
+        reasons.append(f'camera: trained {trained_fov:g} deg, run with the {grid_fov:g} deg fan')
+    if shared_sensor:
+        reasons.append('surfaces: trained depth sees floor (z=0 plane) + shelf boxes + mover cubes; Isaac depth '
+                       'sees the warehouse meshes / height field (small offsets, see interface test)')
     provenance = dict(
         label=args.label, argv=sys.argv, config=args.config, scenario=args.scenario, mode=args.mode,
         sensor_horizontal=list(config.sensor.horizontal),
         variant='rq1_fov90 (named sensor variant: 90 deg fan)' if args.config == 'rq1_fov90' else 'shared reference sensor (160 deg)',
-        zero_shot_transfer=True,
-        zero_shot_reasons=[
-            'dynamics: trained on first-order velocity lag (tau 0.4 s / 0.3 s), run on Hummingbird + Lee at 62 Hz',
-            'static LiDAR: trained 360 deg static-only; here only the shared front depth fan (also returns moving cubes), other bins = no hit',
-        ] + ([] if args.config == 'rq1_fov90' else ['camera: trained 90 deg, run with the 160 deg reference fan']),
+        checkpoint_sensor=ckpt_cfg.get('sensor', 'lidar'), checkpoint_fov=trained_fov,
+        checkpoint_z_bounds=list(ckpt_cfg.get('z_bounds', (0.35, 2.2))),
+        zero_shot_transfer=not shared_sensor or abs(trained_fov - grid_fov) > 1e-6,
+        transfer_gaps=reasons,
         shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'), research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
         checkpoint=checkpoint, checkpoint_sha256=sha256(checkpoint) if checkpoint else None,
         adapter_sha256=sha256(BRIDGE / 'rq1_adapter.py'), launcher_sha256=sha256(Path(__file__)),

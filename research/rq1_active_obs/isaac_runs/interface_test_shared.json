@@ -1,0 +1,539 @@
+{
+ "checkpoint": "/tmp/rq1_3dp_ad/s3p_lane_trig_fix_s0/policy.pt (python train.py --cond s3p_lane_trig_fix --seed 0 --out /tmp/rq1_3dp_ad --iters 20; not kept in git)",
+ "checkpoint_sha256": "7ee8a7cf4ad09abc358fd9c70230402bccb2e1ea1b84306938ea0eb5eced1749",
+ "a_load": {
+  "/tmp/rq1_3dp_ad/s3p_lane_trig_fix_s0/policy.pt": {
+   "cond": "s3p_lane_trig_fix",
+   "strict_load": true,
+   "obs_dim": 118,
+   "act_dim": 4,
+   "sensor": "shared",
+   "fov": 160.0,
+   "z_bounds": [
+    0.9,
+    1.5
+   ],
+   "yaw_fixed": true,
+   "max_abs_output_diff": 0.0
+  },
+  "/home/rpl_guest/yujuan/NavRL/research/rq1_active_obs/runs_3d/s3_canon_fix_s0/policy.pt": {
+   "cond": "s3_canon_fix",
+   "strict_load": true,
+   "obs_dim": 194,
+   "act_dim": 4,
+   "sensor": "lidar",
+   "fov": 90.0,
+   "z_bounds": null,
+   "yaw_fixed": true,
+   "max_abs_output_diff": 0.0
+  }
+ },
+ "controller": {
+  "accepts": [
+   -80,
+   80,
+   10
+  ],
+  "rejects_other_grid": true,
+  "z_bounds": [
+   0.9,
+   1.5
+  ]
+ },
+ "alt_filter": {
+  "max_abs_diff_vs_shared_env3d": 0.0,
+  "ideal_full_climb_z_after_10s": 1.5
+ },
+ "b1_same_state_parity": {
+  "s3p_lane_trig_fix_closed_loop": {
+   "n": 585,
+   "ego_max": 0.0,
+   "depth_max": 4.76837158203125e-07,
+   "slot_max": 1.1920928955078125e-07,
+   "slot_mismatch": 0,
+   "valid_slots": 448,
+   "obs_min": -1.020462989807129,
+   "obs_max": 1.0252881050109863
+  },
+  "s3p_lane_trig_fix_scripted": {
+   "n": 405,
+   "ego_max": 0.0,
+   "depth_max": 4.76837158203125e-07,
+   "slot_max": 1.1920928955078125e-07,
+   "slot_mismatch": 0,
+   "valid_slots": 233,
+   "obs_min": -1.020514726638794,
+   "obs_max": 1.0240575075149536
+  },
+  "s3p_cross_fix_scripted": {
+   "n": 467,
+   "ego_max": 0.0,
+   "depth_max": 4.76837158203125e-07,
+   "slot_max": 5.960464477539063e-08,
+   "slot_mismatch": 0,
+   "valid_slots": 151,
+   "obs_min": -2.0340054035186768,
+   "obs_max": 2.025209903717041
+  },
+  "s3p_canon_fix_scripted": {
+   "n": 318,
+   "ego_max": 0.0,
+   "depth_max": 4.76837158203125e-07,
+   "slot_max": 1.1920928955078125e-07,
+   "slot_mismatch": 0,
+   "valid_slots": 225,
+   "obs_min": -2.0340054035186768,
+   "obs_max": 1.7666164636611938
+  },
+  "s3p90_lane_trig_fix_scripted": {
+   "n": 405,
+   "ego_max": 0.0,
+   "depth_max": 7.152557373046875e-07,
+   "slot_max": 1.7881393432617188e-07,
+   "slot_mismatch": 0,
+   "valid_slots": 125,
+   "obs_min": -0.9067952036857605,
+   "obs_max": 1.0204020738601685
+  },
+  "s3p90_cross_fix_scripted": {
+   "n": 467,
+   "ego_max": 0.0,
+   "depth_max": 4.76837158203125e-07,
+   "slot_max": 1.1920928955078125e-07,
+   "slot_mismatch": 0,
+   "valid_slots": 96,
+   "obs_min": -2.0499885082244873,
+   "obs_max": 2.025209903717041
+  }
+ },
+ "b2_isaac_packets": {
+  "../isaac_runs/ifc3dp_climb_ep/packets": {
+   "packets": 267,
+   "ego_max": 0.0,
+   "origin_offset_max": 0.0,
+   "depth": {
+    "shelf": {
+     "rays": 11748,
+     "max_m": 0.3111438751220703,
+     "over_0p1": 2136,
+     "mean_m": 0.04811935482440776
+    },
+    "mover": {
+     "rays": 60,
+     "max_m": 4.76837158203125e-07,
+     "over_0p1": 0,
+     "mean_m": 9.934107462565105e-08
+    },
+    "none": {
+     "rays": 6348,
+     "max_m": 0.0,
+     "over_0p1": 0,
+     "mean_m": 0.0
+    }
+   },
+   "slot_valid_agree": 267,
+   "slot_valid_total": 267,
+   "slot_max_when_agree": 5.960464477539063e-08,
+   "worst": [
+    {
+     "pos": [
+      -6.5,
+      0.0,
+      1.2
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.5,
+      0.0,
+      1.203
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.5,
+      0.0,
+      1.213
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.5,
+      -0.0,
+      1.23
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.5,
+      -0.0,
+      1.252
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    }
+   ],
+   "shelves": {
+    "n_isaac_boxes": 12,
+    "n_env_shelves": 12,
+    "max_abs_corner_diff_m": 0.0,
+    "isaac_box_extents": [
+     [
+      -5.2,
+      -4.4,
+      0.0,
+      -2.8,
+      -3.4,
+      2.6
+     ],
+     [
+      -1.2,
+      -4.4,
+      0.0,
+      1.2,
+      -3.4,
+      2.6
+     ],
+     [
+      2.8,
+      -4.4,
+      0.0,
+      5.2,
+      -3.4,
+      2.6
+     ]
+    ]
+   }
+  },
+  "../isaac_runs/ifc3dp_fwd_climb/packets": {
+   "packets": 210,
+   "ego_max": 0.0,
+   "origin_offset_max": 0.0,
+   "depth": {
+    "shelf": {
+     "rays": 10405,
+     "max_m": 3.187905788421631,
+     "over_0p1": 4061,
+     "mean_m": 0.1571094908432454
+    },
+    "mover": {
+     "rays": 206,
+     "max_m": 1.430511474609375e-06,
+     "over_0p1": 0,
+     "mean_m": 1.82864735427412e-07
+    },
+    "none": {
+     "rays": 3669,
+     "max_m": 0.0,
+     "over_0p1": 0,
+     "mean_m": 0.0
+    }
+   },
+   "slot_valid_agree": 203,
+   "slot_valid_total": 210,
+   "slot_max_when_agree": 2.384185791015625e-07,
+   "worst": [
+    {
+     "pos": [
+      -6.5,
+      0.0,
+      1.2
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.5,
+      -0.0,
+      1.201
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.5,
+      -0.0,
+      1.203
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.498,
+      -0.0,
+      1.207
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.495,
+      -0.0,
+      1.213
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    }
+   ],
+   "shelves": {
+    "n_isaac_boxes": 12,
+    "n_env_shelves": 12,
+    "max_abs_corner_diff_m": 0.0,
+    "isaac_box_extents": [
+     [
+      -5.2,
+      -4.4,
+      0.0,
+      -2.8,
+      -3.4,
+      2.6
+     ],
+     [
+      -1.2,
+      -4.4,
+      0.0,
+      1.2,
+      -3.4,
+      2.6
+     ],
+     [
+      2.8,
+      -4.4,
+      0.0,
+      5.2,
+      -3.4,
+      2.6
+     ]
+    ]
+   }
+  },
+  "../isaac_runs/ifc3dp_policy/packets": {
+   "packets": 556,
+   "ego_max": 0.0,
+   "origin_offset_max": 0.0,
+   "depth": {
+    "shelf": {
+     "rays": 26675,
+     "max_m": 3.5813605785369873,
+     "over_0p1": 8931,
+     "mean_m": 0.14936457696537495
+    },
+    "mover": {
+     "rays": 2422,
+     "max_m": 2.86102294921875e-06,
+     "over_0p1": 0,
+     "mean_m": 1.5484410608041198e-07
+    },
+    "none": {
+     "rays": 8711,
+     "max_m": 0.0,
+     "over_0p1": 0,
+     "mean_m": 0.0
+    }
+   },
+   "slot_valid_agree": 531,
+   "slot_valid_total": 556,
+   "slot_max_when_agree": 0.009283661842346191,
+   "worst": [
+    {
+     "pos": [
+      -6.5,
+      0.0,
+      1.2
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.5,
+      -0.0,
+      1.2
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.5,
+      -0.0,
+      1.199
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.8,
+     "env_depth": 2.489
+    },
+    {
+     "pos": [
+      -6.499,
+      -0.0,
+      1.199
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.801,
+     "env_depth": 2.49
+    },
+    {
+     "pos": [
+      -6.498,
+      -0.0,
+      1.198
+     ],
+     "ray": 27,
+     "kind": "shelf",
+     "isaac_depth": 2.802,
+     "env_depth": 2.49
+    }
+   ],
+   "shelves": {
+    "n_isaac_boxes": 12,
+    "n_env_shelves": 12,
+    "max_abs_corner_diff_m": 0.0,
+    "isaac_box_extents": [
+     [
+      -5.2,
+      -4.4,
+      0.0,
+      -2.8,
+      -3.4,
+      2.6
+     ],
+     [
+      -1.2,
+      -4.4,
+      0.0,
+      1.2,
+      -3.4,
+      2.6
+     ],
+     [
+      2.8,
+      -4.4,
+      0.0,
+      5.2,
+      -3.4,
+      2.6
+     ]
+    ]
+   }
+  }
+ },
+ "b2_shelf_surface_analysis": {
+  "note": "Isaac shelves are painted into a 0.1 m height field (reference_env._paint_shelf_terrain, horizontal_scale 0.1); the 3D env uses the exact boxes (identical to Isaac _lows/_highs used for scoring).",
+  "shelf_rays": 49312,
+  "isaac_longer_than_env_gt_0p1m_frac": 0.3,
+  "isaac_shorter_gt_0p1m": 0,
+  "isaac_hit_normal_offset_from_env_box_m": {
+   "min": -0.1,
+   "p01": -0.1,
+   "median": 0.0,
+   "p99": 0.0
+  },
+  "isaac_no_hit_where_env_hits": 2705,
+  "along_ray_error_m": {
+   "median": 0.0,
+   "p70": 0.103,
+   "p90": 0.213,
+   "p99": 2.748,
+   "max": 3.581
+  },
+  "isaac_hits_beyond_env_shelf_corner_on_a_mover": 44
+ },
+ "c_altitude": [
+  {
+   "run": "ifc3dp_climb_ep",
+   "test_action": [
+    0.0,
+    0.0,
+    1.0,
+    0.0
+   ],
+   "steps": 1600,
+   "out_of_bounds": false,
+   "max_z": 1.5326,
+   "min_z": 1.2,
+   "final_z": 1.5,
+   "z_after_5s": [
+    1.5,
+    1.5004
+   ],
+   "alt_filter_active_ticks": 1570
+  },
+  {
+   "run": "ifc3dp_descend_ep",
+   "test_action": [
+    0.0,
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "steps": 1600,
+   "out_of_bounds": false,
+   "max_z": 1.2,
+   "min_z": 0.8674,
+   "final_z": 0.9,
+   "z_after_5s": [
+    0.8996,
+    0.9
+   ],
+   "alt_filter_active_ticks": 1571
+  },
+  {
+   "run": "ifc3dp_fwd_climb",
+   "test_action": [
+    0.6000000238418579,
+    0.0,
+    1.0,
+    0.0
+   ],
+   "steps": 627,
+   "out_of_bounds": false,
+   "max_z": 1.5316,
+   "min_z": 1.2,
+   "final_z": 1.5,
+   "z_after_5s": [
+    1.5,
+    1.5004
+   ],
+   "alt_filter_active_ticks": 597
+  }
+ ]
+}

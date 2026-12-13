@@ -5,7 +5,8 @@
 #     NAME    output directory name under research/rq1_active_obs/isaac_runs/ (must not exist)
 #     MODE    init | smoke | eval
 #     CONFIG  benchmark (shared 160 deg reference sensor) | rq1_fov90 (90 deg named variant)
-#     COND    checkpoint directory under runs_3d/, e.g. s3_canon_fix_s0
+#     COND    checkpoint directory under $RQ1_RUNS (default runs_3d/), e.g. s3_canon_fix_s0;
+#             for batch 3D-B: RQ1_RUNS=.../runs_3d_b with COND s3p_lane_trig_fix_s0
 #
 # The shared code is exported with `git archive` from the pinned feat/shared-benchmark commit
 # (never from a working tree), the two rq1_fov90 YAML files are added, and everything is mounted
@@ -36,6 +37,7 @@ cp "$INTEG/benchmark/config/sensor/rq1_fov90.yaml" "$stage/source/benchmark/conf
 cp "$INTEG/benchmark/config/rq1_fov90.yaml" "$stage/source/benchmark/config/"
 cp "$BRIDGE/rq1_adapter.py" "$BRIDGE/run_rq1.py" "$stage/rq1/"
 cp "$RQ1/train.py" "$stage/rq1/"            # read by the adapter for the Policy class source only
+cp "$RQ1/shared_env3d.py" "$stage/rq1/"     # read by the adapter for alt_filter() only
 chmod -R a+rX "$stage"
 
 mkdir -p "$OUT_ROOT"
