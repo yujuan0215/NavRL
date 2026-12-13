@@ -102,9 +102,15 @@ for _n in ("lane_trig", "cross", "canon"):
     for _fov, _tag in ((160.0, "s3z"), (90.0, "s3z90")):
         CONDITIONS[f"{_tag}_{_n}"] = dict(CONDITIONS[f"s3_{_n}"], fov=_fov, z_bounds=(0.9, 1.5))
         CONDITIONS[f"{_tag}_{_n}_fix"] = dict(CONDITIONS[f"s3_{_n}_fix"], fov=_fov, z_bounds=(0.9, 1.5))
+# ---- batch 3D-B v2: same corridor, but the policy sees exactly the shared benchmark packet (sensor="shared":
+# forward depth fan incl. movers + ray-qualified slots, no 360 deg static LiDAR), so checkpoints transfer to Isaac
+for _n in ("lane_trig", "cross", "canon"):
+    for _fov, _tag in ((160.0, "s3p"), (90.0, "s3p90")):
+        CONDITIONS[f"{_tag}_{_n}"] = dict(CONDITIONS[f"s3z_{_n}"], fov=_fov, sensor="shared")
+        CONDITIONS[f"{_tag}_{_n}_fix"] = dict(CONDITIONS[f"s3z_{_n}_fix"], fov=_fov, sensor="shared")
 SHARED_KEYS = ("corner", "transparent", "time_cost", "r_peek", "yaw_fixed", "vmax", "o_speed", "wmax", "no_look",
                "pbrs", "prox_mode", "corner_mode", "p_corner", "trig_dist", "trig_delay", "r_coll", "no_side",
-               "movers", "mover_active", "freq_mult", "z_bounds")
+               "movers", "mover_active", "freq_mult", "z_bounds", "sensor")
 
 
 def make_env(cfg, num_envs, device, seed, **kw):

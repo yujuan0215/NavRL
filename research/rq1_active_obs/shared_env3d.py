@@ -9,15 +9,25 @@ See PLAN_3D.md for the comparison with feat/shared-benchmark docs/BENCHMARK_SPEC
     0.3 s vertical), yaw rate <= 0.8 rad/s (yaw_fixed: heading locked to +x, the benchmark's identity heading)
   - camera for moving obstacles: horizontal FOV fov_deg in 10 deg steps x elevations (-10, 0, 10, 20) deg, 4 m;
     a mover is seen if at least one ray hits its cube before any static surface and before other movers
-  - static LiDAR: 360 deg every 10 deg x the same 4 elevations (144 rays), 4 m, static surfaces only
-  - observation: ego (10) + LiDAR (144) + 5 distance-ranked mover slots x 8 (no identity, no clock)
+  - sensor="lidar" (batches 3D-A/3D-B v1): extra static LiDAR, 360 deg every 10 deg x the same 4 elevations
+    (144 rays), 4 m, static surfaces only; observation: ego (10) + LiDAR (144) + 5 mover slots x 8
+  - sensor="shared" (the benchmark's packet, feat/shared-benchmark sensor.py): only the camera fan above is a depth
+    sensor; each ray returns the nearest surface among floor, shelves and mover cubes (no walls; static wins ties),
+    rotating with heading, horizontal-major with elevation fastest, encoded (4 - depth) / 4. Slots: movers that
+    win at least one ray, ranked by that closest hit distance; per slot valid, world-aligned rel / 4, world
+    velocity / 1.5, hit distance / 4. observation: ego (10) + depth (n_az x 4) + 5 slots x 8. This maps 1:1 from
+    the benchmark's depth (n_az, 4) and dynamic (5, 10) fields, so checkpoints run in Isaac through the adapter.
+    The 360 deg static LiDAR is still computed for the reward's shelf-proximity term (truth is allowed in rewards).
   - action (4): x, y, z velocity and yaw rate, each in [-1, 1]
 Movers: "lanes" (the 2D scene's side-aisle patrols at z=1.2) or "canonical" (the benchmark's sinusoidal cubes,
 including the +-0.1 m vertical motion). corner/trigger, p_corner, mover_active, freq_mult, prox_mode, r_coll,
 time_cost, no_look, no_side behave as in shared_env.py. Not implemented here: transparent shelves, r_peek, pbrs.
-z_bounds (default 0.35-2.2, the benchmark envelope): (0.9, 1.5) is a flight corridor that the mover cubes
+z_bounds (default 0.35-2.2, the benchmark envelope): (0.9, 1.5) is a flight corridor (altitude clamp by the flight
+controller, not a crash; a crash version made RL collapse into hovering) that the mover cubes
 (centre 1.2 +- 0.1 m, padded half-size 0.42 m) block completely, so they cannot be overflown or underflown
-(batch 3D-A showed RL otherwise climbs to z ~ 1.8 and passes over every mover).
+(batch 3D-A showed RL otherwise climbs to z ~ 1.8 and passes over every mover). The corridor is applied as a
+command filter, alt_filter() below (also used by the Isaac adapter so both simulators enforce the same rule), with
+the position clamp as a backstop.
 """
 import math
 import torch
@@ -31,6 +41,14 @@ JUNCTIONS_X = (-2.0, 2.0)
 BOUNDS = (7.8, 5.5, 0.35, 2.2)
 ELEV = (-10.0, 0.0, 10.0, 20.0)
 CRUISE_Z = 1.2
+
+
+def alt_filter(z, vz, z_lo, z_hi, vzmax=0.45, horizon=0.5):
+    """Altitude-hold corridor as a command filter: limit the vertical velocity command (m/s) so that the drone
+    would reach at most the band edge within `horizon` seconds. Works on tensors of matching shape."""
+    lo = ((z_lo - z) / horizon).clamp(-vzmax, vzmax)
+    hi = ((z_hi - z) / horizon).clamp(-vzmax, vzmax)
+    return torch.maximum(torch.minimum(vz, hi), lo)
 
 
 def ray_boxes(o, d, lo, hi, rmax):
@@ -57,9 +75,11 @@ class SharedWarehouseEnv3D:
                  seed=0, vmax=1.3038404810405297, vzmax=0.45, wmax=0.8, o_speed=(0.5, 1.5), no_look=False,
                  no_side=False, prox_mode="full", corner_mode="timed", p_corner=0.8, trig_dist=(3.5, 4.5),
                  trig_delay=(-0.5, 4.0), r_coll=10.0, movers="lanes", mover_active=(1, 1, 1, 1, 1),
-                 freq_mult=(0.8, 1.2), r_alt=0.02, pbrs=0.0, r_peek=0.0, transparent=False, z_bounds=(0.35, 2.2), **_):
+                 freq_mult=(0.8, 1.2), r_alt=0.02, pbrs=0.0, r_peek=0.0, transparent=False, z_bounds=(0.35, 2.2),
+                 sensor="lidar", **_):
         assert pbrs == 0 and r_peek == 0 and not transparent, "not implemented in the 3D env"
-        assert corner_mode in ("timed", "trigger") and movers in ("lanes", "canonical")
+        assert corner_mode in ("timed", "trigger") and movers in ("lanes", "canonical") and sensor in ("lidar", "shared")
+        self.sensor = sensor
         self.B, self.dev, self.K = num_envs, torch.device(device), K
         self.fov_half = math.radians(fov_deg) / 2
         self.cam_range, self.lidar_range, self.dt, self.max_steps = cam_range, lidar_range, dt, max_steps
@@ -69,7 +89,9 @@ class SharedWarehouseEnv3D:
         self.corner_mode, self.p_corner = corner_mode, p_corner
         self.trig_dist, self.trig_delay, self.r_coll, self.r_alt = tuple(trig_dist), tuple(trig_delay), r_coll, r_alt
         self.movers, self.freq_mult = movers, tuple(freq_mult)
-        self.z_lo, self.z_hi = z_bounds          # flight band; (0.9, 1.5) = corridor the 0.44 m cubes fully block
+        # flight band enforced by the flight controller (altitude clamp, not a crash); (0.9, 1.5) is a corridor
+        # the 0.44 m mover cubes block completely. Leaving the benchmark envelope (0.35-2.2) is still a failure.
+        self.z_lo, self.z_hi = z_bounds
         self.alpha_h, self.alpha_z = 1 - math.exp(-dt / 0.4), 1 - math.exp(-dt / 0.3)
         self.r_ego, self.r_dyn, self.half = 0.20, 0.22, 0.22
         self.pad = self.r_ego + self.half                       # 0.42: padded cube half-size
@@ -86,6 +108,13 @@ class SharedWarehouseEnv3D:
         self.s_lo = sb[None, :, :3].expand(num_envs, -1, -1).contiguous()
         self.s_hi = sb[None, :, 3:].expand(num_envs, -1, -1).contiguous()
         self.rects = torch.stack([sb[:, 0], sb[:, 3], sb[:, 1], sb[:, 4]], -1)[None].expand(num_envs, -1, -1)  # 2D footprints (rules)
+        # surfaces the camera / depth fan sees: legacy mode keeps the walls; the benchmark packet sees floor + shelves
+        if sensor == "shared":
+            vb = torch.tensor(sh + [[-50.0, -50.0, -1.0, 50.0, 50.0, 0.0]], device=dev)
+            self.v_lo = vb[None, :, :3].expand(num_envs, -1, -1).contiguous()
+            self.v_hi = vb[None, :, 3:].expand(num_envs, -1, -1).contiguous()
+        else:
+            self.v_lo, self.v_hi = self.s_lo, self.s_hi
         self.opaque = torch.ones(num_envs, sb.shape[0], dtype=torch.bool, device=dev)
         self.occl_idx = torch.tensor([[r * 3 + c for r in (1, 2)] for c in (0, 1)], device=dev)
         # ray fans
@@ -97,6 +126,7 @@ class SharedWarehouseEnv3D:
         A, E = torch.meshgrid(az_l, el, indexing="ij")
         self.lidar_dir = torch.stack([E.cos() * A.cos(), E.cos() * A.sin(), E.sin()], -1).reshape(-1, 3)
         self.n_lidar = self.lidar_dir.shape[0]
+        self.n_cam = self.cam_az.shape[0]
         # movers
         self.lane_vert = torch.tensor([True, True, True, True, False], device=dev)[:K]
         self.lane_c = torch.tensor([-2.0, -2.0, 2.0, 2.0, 2.6], device=dev)[:K]
@@ -117,7 +147,7 @@ class SharedWarehouseEnv3D:
         self.t = torch.zeros(B, dtype=torch.long, device=dev)
         self.prev_dist = torch.zeros(B, device=dev); self.prev_act = torch.zeros(B, 4, device=dev)
         self.act_dim = 4
-        self.obs_dim = 10 + self.n_lidar + 8 * K
+        self.obs_dim = 10 + (self.n_cam if sensor == "shared" else self.n_lidar) + 8 * K
         self.reset(torch.ones(B, dtype=torch.bool, device=dev))
 
     def _rand(self, *shape):
@@ -208,17 +238,24 @@ class SharedWarehouseEnv3D:
         el = self.cam_el[None].expand_as(az)
         return torch.stack([el.cos() * az.cos(), el.cos() * az.sin(), el.sin()], -1)
 
-    def _visibility(self, yaw=None, origin=None):
-        """(B,K): mover hit first by at least one camera ray (benchmark nearest-surface rule)."""
+    def _scan(self, yaw=None, origin=None):
+        """Camera / depth fan. Returns depth (B,R) clamped to range, mover visibility (B,K) (hit first by at least
+        one ray; static wins ties: benchmark nearest-surface rule) and each mover's closest qualifying hit (B,K)."""
         yaw = self.yaw if yaw is None else yaw
         o = self.pos if origin is None else origin
         d = self._cam_dirs(yaw)
-        ds = ray_boxes(o, d, self.s_lo, self.s_hi, self.cam_range).amin(-1)                    # (B,R)
+        ds = ray_boxes(o, d, self.v_lo, self.v_hi, self.cam_range).amin(-1)                    # (B,R)
         dd = ray_boxes(o, d, self.o_pos - self.half, self.o_pos + self.half, self.cam_range)   # (B,R,K)
         dmin, idx = dd.min(-1)
         ok = (dmin <= self.cam_range) & (dmin < ds)
         hit = torch.nn.functional.one_hot(idx, self.K).bool() & ok[..., None]
-        return hit.any(1)
+        hd = torch.where(hit, dmin[..., None], torch.full_like(dd, float("inf"))).amin(1)       # (B,K)
+        depth = torch.minimum(ds, dmin).clamp(max=self.cam_range)
+        return depth, hit.any(1), hd
+
+    def _visibility(self, yaw=None, origin=None):
+        """(B,K): mover hit first by at least one camera ray (benchmark nearest-surface rule)."""
+        return self._scan(yaw, origin)[1]
 
     def _los_blocked(self, origin=None):
         """(B,K): segment from origin (default: drone) to each mover centre crosses a static box."""
@@ -235,10 +272,11 @@ class SharedWarehouseEnv3D:
     def observe(self):
         rel = self.o_pos - self.pos[:, None, :]
         dist = rel.norm(dim=-1)
+        depth, vis_cam, hd = self._scan()
         if self.obs_mode == "oracle":
             vis = dist <= self.lidar_range
         else:
-            vis = self._visibility()
+            vis = vis_cam
             if self.no_look:                 # keep only sightings inside a goal-facing camera's horizontal FOV
                 gd = self.goal - self.pos
                 fwd = torch.atan2(gd[:, 1], gd[:, 0])
@@ -247,6 +285,8 @@ class SharedWarehouseEnv3D:
                 centre = torch.stack([self.pos[:, 0], torch.zeros_like(self.pos[:, 0]), self.pos[:, 2]], -1)
                 vis = vis & ~self._los_blocked(centre)
         self._last_vis = vis
+        if self.sensor == "shared" and self.obs_mode != "oracle":
+            dist = torch.where(vis, hd, torch.zeros_like(hd))   # slots carry / rank by closest qualifying hit
         key = torch.where(vis, dist, torch.full_like(dist, 1e3))
         order = key.argsort(-1)
         g = lambda x: x.gather(1, order[..., None].expand(-1, -1, x.shape[-1])) if x.dim() == 3 else x.gather(1, order)
@@ -258,6 +298,8 @@ class SharedWarehouseEnv3D:
         ego = torch.cat([self.vel[:, :2] / self.vmax, self.vel[:, 2:3] / self.vzmax, self.yaw.cos()[:, None],
                          self.yaw.sin()[:, None], gd / gn.clamp(min=1e-6), gn / 13.0,
                          (self.pos[:, 2:3] - CRUISE_Z)], -1)
+        if self.sensor == "shared":
+            return torch.cat([ego, (self.cam_range - depth) / self.cam_range, slots.flatten(1)], -1)
         lid = self._lidar()
         self._last_lidar = lid
         return torch.cat([ego, (self.lidar_range - lid) / self.lidar_range, slots.flatten(1)], -1)
@@ -274,7 +316,7 @@ class SharedWarehouseEnv3D:
         inside = ((p[:, None, :] > self.s_lo[:, :self.n_shelves] - self.r_ego) &
                   (p[:, None, :] < self.s_hi[:, :self.n_shelves] + self.r_ego)).all(-1).any(-1)
         bx, by = BOUNDS[0], BOUNDS[1]
-        z0, z1 = self.z_lo, self.z_hi
+        z0, z1 = BOUNDS[2], BOUNDS[3]
         out = (p[:, 0].abs() > bx) | (p[:, 1].abs() > by) | (p[:, 2] < z0) | (p[:, 2] > z1)
         return coll_dyn, inside | out
 
@@ -283,11 +325,19 @@ class SharedWarehouseEnv3D:
         vh = a[:, :2] * self.vmax
         vh = vh * (self.vmax / vh.norm(dim=-1, keepdim=True).clamp(min=self.vmax))   # horizontal magnitude limit
         vz = a[:, 2:3] * self.vzmax
+        corridor = (self.z_lo, self.z_hi) != (BOUNDS[2], BOUNDS[3])
+        if corridor:                                                     # altitude-hold command filter
+            vz = alt_filter(self.pos[:, 2:3], vz, self.z_lo, self.z_hi, self.vzmax)
         wcmd = a[:, 3] * self.wmax
         p0, o0 = self.pos.clone(), self.o_pos.clone()
         self.vel = torch.cat([self.vel[:, :2] + self.alpha_h * (vh - self.vel[:, :2]),
                               self.vel[:, 2:] + self.alpha_z * (vz - self.vel[:, 2:])], -1)
         self.pos = self.pos + self.vel * self.dt
+        if corridor:                                                     # backstop: hard altitude clamp
+            zc = self.pos[:, 2].clamp(self.z_lo, self.z_hi)
+            hit = zc != self.pos[:, 2]
+            self.pos = torch.cat([self.pos[:, :2], zc[:, None]], -1)
+            self.vel = torch.cat([self.vel[:, :2], torch.where(hit[:, None], torch.zeros_like(self.vel[:, 2:]), self.vel[:, 2:])], -1)
         if self.yaw_fixed:
             self.yaw = torch.zeros_like(self.yaw); wcmd = torch.zeros_like(wcmd)
         else:
