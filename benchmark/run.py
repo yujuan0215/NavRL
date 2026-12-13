@@ -31,33 +31,70 @@ def isaacsim_version():
 
 
 def main():
+    from scenario import PRESETS, apply_overrides, resolve
+
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['check', 'smoke', 'eval'])
+    parser.add_argument('mode', choices=['check', 'validate', 'init', 'smoke', 'eval'])
+    parser.add_argument('--scenario', choices=('reference', *PRESETS), default='reference')
+    parser.add_argument('--allocator', help='shared mission station selection factory, module:factory')
+    parser.add_argument('--verify-peer-contact', action='store_true',
+                        help='run the two-step PhysX contact check after four-UAV initialization')
     parser.add_argument('--gui', action='store_true')
     parser.add_argument('--headless', dest='gui', action='store_false')
-    parser.add_argument('--method', default='reactive_dwa')
+    parser.add_argument('--method', help='local method or module:factory')
     parser.add_argument('--checkpoint', type=Path)
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--scenario-bank', type=Path)
     parser.add_argument('--override', action='append', default=[])
     parser.add_argument('--shutdown-mode', choices=['default', 'graceful', 'fast'], default='default')
     args = parser.parse_args()
-    import torch
-    import torchrl
-    import tensordict
-    from omegaconf import OmegaConf
-    from isaacsim import SimulationApp
+    args.repo_root = ROOT
+    from dataclasses import asdict
+    try:
+        from hydra import compose, initialize_config_dir
+        from omegaconf import OmegaConf
+    except ModuleNotFoundError as exc:
+        if exc.name not in {'hydra', 'omegaconf', 'yaml', 'antlr4', 'packaging'}:
+            raise
+        parser.error(
+            f'{sys.executable} is missing {exc.name!r}. Use the NavRL benchmark interpreter '
+            'or install benchmark/requirements-config.txt in a separate configuration environment. '
+            'See docs/INTEGRATION_GUIDE.md#choose-a-benchmark-python-environment.'
+        )
 
-    assert torch.cuda.is_available()
-    gpu = torch.cuda.get_device_name()
-    assert (torch.arange(7, device='cuda').square().sum().item() == 91)
-    print(f'CUDA PASS {gpu} torch={torch.__version__} CUDA={torch.version.cuda}', flush=True)
-    from hydra import compose, initialize_config_dir
     with initialize_config_dir(config_dir=str(ROOT/'benchmark/config'), version_base=None):
-        config = compose(config_name='benchmark')
+        config = compose(config_name='benchmark', overrides=[f'scenario={args.scenario}'])
     OmegaConf.set_struct(config, True)
     OmegaConf.set_struct(config.method, False)
-    config = OmegaConf.merge(config, OmegaConf.from_dotlist(args.override))
+    mission = args.scenario != 'reference'
+    args.method = args.method or ('examples.benchmark_controller:create' if mission else 'reactive_dwa')
+    try:
+        config = apply_overrides(config, args.override)
+        scenario = resolve(config) if mission else None
+    except (ValueError, TypeError, KeyError) as exc:
+        parser.error(str(exc))
+    if args.allocator and (not mission or ':' not in args.allocator):
+        parser.error('--allocator requires a shared mission and module:factory')
+    if args.verify_peer_contact and (args.mode != 'init' or not mission or scenario.num_controlled_uavs != 4):
+        parser.error('--verify-peer-contact requires init with four controlled UAVs')
+    if not mission and args.mode == 'init':
+        parser.error('init requires an opt-in shared scenario; use smoke for the reference')
+    if mission:
+        canonical_limits = OmegaConf.load(ROOT/'benchmark/config/limits/reference.yaml')
+        canonical_simulation = OmegaConf.load(ROOT/'benchmark/config/simulation/reference.yaml')
+        canonical_range = OmegaConf.load(ROOT/'benchmark/config/sensor/reference.yaml').max_range
+        if (config.limits != canonical_limits or config.simulation.frequency != canonical_simulation.frequency
+                or config.sensor.max_range != canonical_range):
+            parser.error('shared missions require the canonical flight limits, timestep, and LiDAR range')
+        if config.protocol != 'canonical' or config.sensor.condition != 'opaque':
+            parser.error('shared missions require canonical opaque observations')
+        if args.method != 'ppo' and ':' not in args.method:
+            parser.error('shared missions support ppo or module:factory; reference rules are available under reference')
+        if args.mode == 'eval':
+            if scenario.station_service_durations_s is None:
+                parser.error('supply scenario.station_service_durations_s with one approved value per station')
+            if (scenario.num_controlled_uavs > 1 or len(scenario.stations) > 1) and not args.allocator:
+                parser.error('shared team or multi-station evaluation requires --allocator module:factory')
     if config.protocol not in ('canonical', 'historical'):
         parser.error('invalid protocol')
     sensor = config.sensor
@@ -69,7 +106,7 @@ def main():
         parser.error('peek_dwa requires information.map_prior=true')
     if args.mode == 'eval' and args.output_dir is None:
         parser.error('eval requires a fresh --output-dir')
-    if args.method == 'ppo' and args.checkpoint is None:
+    if args.method == 'ppo' and args.mode not in ('validate', 'init') and args.checkpoint is None:
         parser.error('ppo requires --checkpoint')
     bank = json.loads(args.scenario_bank.read_text()) if args.scenario_bank else None
     positive = (config.simulation.frequency, config.simulation.historical_dt,
@@ -78,6 +115,34 @@ def main():
         parser.error('simulation timing, command limits, and goal tolerance must be finite and positive')
     if config.evaluation.steps < 1 or (bank is not None and not bank) or not config.evaluation.seeds:
         parser.error('evaluation requires a positive step cap and nonempty seeds')
+    if mission and bank is not None:
+        for row in bank:
+            if not isinstance(row, dict) or type(row.get('seed')) is not int:
+                parser.error('shared scenario bank requires an integer seed per row')
+            if 'phase' in row or 'frequencies' in row:
+                for key in ('phase', 'frequencies'):
+                    values = row.get(key)
+                    if (not isinstance(values, list) or len(values) != scenario.num_scripted_obstacles
+                            or any(type(v) not in (int, float) or not math.isfinite(v) for v in values)):
+                        parser.error(f'shared scenario bank requires one finite {key} value per scripted obstacle')
+    if args.mode == 'validate':
+        result = dict(profile=args.scenario, configuration_valid=True)
+        if mission:
+            result.update(asdict(scenario), num_controlled_uavs=scenario.num_controlled_uavs,
+                          num_stations=len(scenario.stations),
+                          mission_evaluation_available=scenario.station_service_durations_s is not None)
+        print(json.dumps(result, indent=2, allow_nan=False))
+        return
+
+    import torch
+    import torchrl
+    import tensordict
+    from isaacsim import SimulationApp
+
+    assert torch.cuda.is_available(), 'a CUDA device is required for the simulator modes'
+    gpu = torch.cuda.get_device_name()
+    assert (torch.arange(7, device='cuda').square().sum().item() == 91)
+    print(f'CUDA PASS {gpu} torch={torch.__version__} CUDA={torch.version.cuda}', flush=True)
     if args.output_dir and args.output_dir.resolve().is_relative_to(ROOT):
         parser.error('choose an output directory outside the repository')
     if args.output_dir:
@@ -96,9 +161,21 @@ def main():
                        isaacsim=isaacsim_version(), shutdown_mode=args.shutdown_mode)
         print(json.dumps(runtime), flush=True)
         if args.mode != 'check':
-            run(args, config, bank, runtime)
+            prepare_reference_imports(config)
+            if mission:
+                from mission_runner import run_missions
+
+                cfg = navrl_runtime_config(args, config)
+                record_actuator(runtime, args)
+                run_missions(args, cfg, config, bank, runtime, scenario)
+            else:
+                run(args, config, bank, runtime)
         print("NAVRL_RUN_COMPLETE", flush=True)
-        app.close()
+        if mission and args.mode in ('init', 'smoke', 'eval') and not args.gui and args.shutdown_mode == 'fast':
+            # The run has saved its artifacts. Exit before Kit tears down the stage.
+            app.close(skip_cleanup=True)
+        else:
+            app.close()
         print("NAVRL_KIT_CLOSED", flush=True)
     except BaseException:
         import os
@@ -108,17 +185,8 @@ def main():
         os._exit(1)
 
 
-def run(args, config, bank, runtime):
-    import torch
-    from hydra import compose, initialize_config_dir
-    from omegaconf import OmegaConf
-    from torchrl.envs.transforms import TransformedEnv, Compose
-    from torchrl.envs.utils import set_exploration_type, ExplorationType
-    from omni_drones.controllers import LeePositionController
-    from omni_drones.robots.drone import multirotor
-    from omni_drones.utils.torchrl.transforms import VelController
+def prepare_reference_imports(config):
     import layout
-    from sensor import legacy_depth
 
     layout.configure(config)
     utils_path = ROOT/'isaac-training/training/scripts/utils.py'
@@ -126,8 +194,11 @@ def run(args, config, bank, runtime):
     module = importlib.util.module_from_spec(spec)
     sys.modules['utils'] = module
     spec.loader.exec_module(module)
-    from warehouse_env import WarehouseEnv
-    from controllers import RuleController, limit_velocity
+
+
+def navrl_runtime_config(args, config):
+    from hydra import compose, initialize_config_dir
+    from omegaconf import OmegaConf
 
     with initialize_config_dir(config_dir=str(ROOT/'isaac-training/training/cfg'), version_base=None):
         cfg = compose(config_name='train')
@@ -143,6 +214,32 @@ def run(args, config, bank, runtime):
     cfg.sim.dt = 1/config.simulation.frequency if config.protocol == 'canonical' else config.simulation.historical_dt
     cfg.viewer.eye = [-11., -12., 12.]
     cfg.viewer.lookat = [0., 0., 0.]
+    return cfg
+
+
+def record_actuator(runtime, args):
+    from omni_drones.robots.drone import multirotor
+
+    actuator_sha256 = hashlib.sha256(Path(multirotor.__file__).read_bytes()).hexdigest()
+    runtime.update(actuator_source_sha256=actuator_sha256,
+                   actuator_source_commit=ACTUATOR_SOURCE_COMMIT if actuator_sha256 == ACTUATOR_SOURCE_SHA256 else None)
+    if args.checkpoint:
+        runtime['checkpoint_sha256'] = hashlib.sha256(args.checkpoint.read_bytes()).hexdigest()
+
+
+def run(args, config, bank, runtime):
+    import torch
+    from omegaconf import OmegaConf
+    from torchrl.envs.transforms import TransformedEnv, Compose
+    from torchrl.envs.utils import set_exploration_type, ExplorationType
+    from omni_drones.controllers import LeePositionController
+    from omni_drones.utils.torchrl.transforms import VelController
+    import layout
+    from sensor import legacy_depth
+    from warehouse_env import WarehouseEnv
+    from controllers import RuleController, limit_velocity
+
+    cfg = navrl_runtime_config(args, config)
     env = WarehouseEnv(cfg)
     wrapped = TransformedEnv(env, Compose(VelController(LeePositionController(9.81, env.drone.params).to(cfg.device), yaw_control=False)))
     wrapped.eval()
@@ -156,11 +253,7 @@ def run(args, config, bank, runtime):
                    standard_settings=canonical and config.sensor.condition == 'opaque'
                    and not any(not override.startswith('method.') for override in args.override)
                    and args.scenario_bank is None and abs(env.dt-cfg.sim.dt) < 1e-6)
-    actuator_sha256 = hashlib.sha256(Path(multirotor.__file__).read_bytes()).hexdigest()
-    runtime.update(actuator_source_sha256=actuator_sha256,
-                   actuator_source_commit=ACTUATOR_SOURCE_COMMIT if actuator_sha256 == ACTUATOR_SOURCE_SHA256 else None)
-    if args.checkpoint:
-        runtime['checkpoint_sha256'] = hashlib.sha256(args.checkpoint.read_bytes()).hexdigest()
+    record_actuator(runtime, args)
     if args.output_dir:
         OmegaConf.save(cfg, args.output_dir/'resolved.yaml', resolve=True)
         (args.output_dir/'runtime.json').write_text(json.dumps(runtime, indent=2))

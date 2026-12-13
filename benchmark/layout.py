@@ -12,12 +12,16 @@ def segment_box(start,end,low,high):
     return valid & (near.amax(-1).clamp_min(0)<=far.amin(-1).clamp_max(1))
 
 
+def shelves_for(scene):
+    return tuple((f'R{r+1}C{c+1}', x, y, *scene.shelf_size)
+                 for r, y in enumerate(scene.shelf_y) for c, x in enumerate(scene.shelf_x))
+
+
 def configure(cfg):
     global SHELVES, START, GOAL, DRONE_RADIUS, OBSTACLE_WIDTH, PEEK_WAYPOINTS, CONFIG
     CONFIG = cfg
     scene = cfg.scenario
-    SHELVES = [(f'R{r+1}C{c+1}', x, y, *scene.shelf_size)
-               for r, y in enumerate(scene.shelf_y) for c, x in enumerate(scene.shelf_x)]
+    SHELVES = list(shelves_for(scene))
     START, GOAL = list(scene.start), list(scene.goal)
     DRONE_RADIUS, OBSTACLE_WIDTH = scene.padding, scene.box_width
     PEEK_WAYPOINTS = [list(point) for point in cfg.rule.peek]

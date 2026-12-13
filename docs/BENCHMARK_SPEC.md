@@ -55,3 +55,58 @@ The optional reference custom-controller interface exposes the following per-dro
 - Historical mode uses the 36 × 4, static-only depth representation with a heading mask and center-based dynamic visibility. It requests 0.016 s but measured 1/62 s in the validated image. It skips the canonical final velocity clamp; historical PPO scales each goal-frame component to ±1.2 m/s before rotation. Compare historical and canonical results under their respective protocol labels.
 
 [Integration guide](INTEGRATION_GUIDE.md) · [Verification report](VERIFICATION_REPORT.md)
+
+## Opt-in shared missions
+
+The canonical and historical reference runs above retain their original single-goal episode and defaults. Choose an opt-in preset with `--scenario`. The scenario axes can be overridden independently using `--override scenario.<field>=<value>`.
+
+| Preset | `layout` | `num_controlled_uavs` | `num_scripted_obstacles` | `num_stations` | `max_episode_time_s` | `return_to_base` |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `open_single` | `open` | 1 | 0 | 1 | 1600/62 | false |
+| `warehouse_single` | `warehouse` | 1 | 5 | 1 | 1600/62 | false |
+| `open_multi` | `open` | 4 | 0 | 12 | 120 | true |
+| `warehouse_multi` | `warehouse` | 4 | 0 | 12 | 120 provisional | true |
+
+All combinations of the table's layout and agent counts with 1, 4, 8, or 12 stations are supported by the configuration and placement resolver. `num_scripted_uavs` is accepted as an override alias for `num_scripted_obstacles`. Conflicting explicit values are rejected. Scripted Dynamic Obstacles are the canonical 0.44 m kinematic cubes with the original seed-based trajectories and replay. Open uses the same floor and flight bounds and omits the shelves. Controlled UAVs share one physical scene and the original Hummingbird, yaw-only sensor mount and XYZ velocity action. The canonical values for LiDAR, effective dynamics and command limits are described above. `return_to_base` is an explicit objective. Both time and objective keep their preset values unless overridden.
+
+### Fixed stations and bases
+
+Positions are world XYZ in meters, all at z = 1.2. The 1-, 4-, 8-, and 12-station sets are initial segments of the same ordered list. A single controlled UAV starts at B01. A four-UAV team uses B01 through B04 in order. The same sites are used in both layouts.
+
+| Station | X | Y | Station | X | Y |
+| --- | ---: | ---: | --- | ---: | ---: |
+| S01 | 6.5 | 0.0 | S07 | 4.0 | −2.6 |
+| S02 | −6.5 | −2.6 | S08 | 6.5 | −2.6 |
+| S03 | −6.5 | 2.6 | S09 | −4.0 | 2.6 |
+| S04 | 6.5 | 2.6 | S10 | 0.0 | −2.6 |
+| S05 | −4.0 | −2.6 | S11 | 4.0 | 2.6 |
+| S06 | 0.0 | 2.6 | S12 | 6.5 | 4.4 |
+
+| Base | X | Y |
+| --- | ---: | ---: |
+| B01 | −6.5 | 0.0 |
+| B02 | −6.5 | −4.4 |
+| B03 | −6.5 | 4.4 |
+| B04 | 6.5 | −4.4 |
+
+The validator checks the 0.4 m arrival regions against flight boundaries, expanded shelves, and the whole swept XY envelope of scripted traffic. It also checks initial separation and connected static approaches in Warehouse. Connection tests use nominal geometry and do not assert that mission traffic always yields a collision-free schedule. [Placements](../benchmark/placements.py)
+
+![Open and Warehouse coordinates, flight bounds, shelf padding, and arrival regions](figures/shared_layouts.png)
+
+### Service and episode outcomes
+
+Each station has an ID, position, 0.4 m success radius, configurable service duration, and a completion flag. The radius is a strict 3D distance test. Service at a positive duration is continuous per UAV. The mission manager estimates inside time over each physics tick by linear interpolation of poses. Leaving before completion resets that visitor's timer. Concurrent visits accrue independently, completion latches globally, and duplicate visits are idempotent. A duration of zero completes on arrival. Scripted Dynamic Obstacles play no part in service. Single-station scenarios default to zero. The coordination group's multi-station durations were unavailable in the local repository and research refs. Supply `scenario.station_service_durations_s` as an ordered list of one nonnegative value per station for evaluation. Scene initialization and a bounded safety smoke can run with the duration list unset.
+
+An unsafe tick terminates the team episode before crediting service or success on that tick. Static and scripted collision use the existing swept tests and padding. Out-of-bounds uses the existing inclusive flight envelope. A controlled-to-controlled collision uses filtered PhysX contacts between authored base and rotor bodies, with nonpositive contact-point separation and no software padding. The metric `minimum_inter_uav_separation_m` is sampled 3D center-to-center distance across all pairs, including reset. It is null for one UAV and has no near-miss threshold. [Contact implementation](../benchmark/contacts.py)
+
+Mission success requires all stations complete. With return-to-base enabled, it also requires all UAVs simultaneously within 0.4 m of their own bases. Earlier arrivals remain under local flight control. Safety precedes success, which precedes timeout. The timeout triggers on the first tick at or beyond `max_episode_time_s` using the effective simulator dt. At 62 Hz the single defaults are 1,600 ticks. Legacy episodes still use their original fixed step cap and terminal rules. [Mission state](../benchmark/mission.py) · [Environment](../benchmark/shared_env.py)
+
+The new episode log records `mission_success`, `timeout`, `static_obstacle_collision`, `scripted_dynamic_obstacle_collision`, `uav_to_uav_collision`, `out_of_bounds`, `completed_stations`, `uavs_at_base`, and minimum separation, steps, simulated duration, and path length per UAV. Safety flags can coexist on the final tick. `episode_complete` distinguishes a terminal episode from a smoke cap. When durations are unset, mission success and completion count are null. Legacy `success` describes local goal arrival, `shelf_collision` maps to static hazard, `moving_collision` to the scripted hazard, and `boundary_failure` to the boundary hazard. Legacy logs retain their existing fields and denominators.
+
+### Information access and global planning
+
+The nominal map is the layout blueprint given to the global planner. Actual geometry and dynamic states stay in simulation and evaluation. Static geometry currently matches the nominal blueprint, with the inherited heightfield discretization. The 2D A* planner uses 0.20 m grid spacing at 1.2 m altitude, eight-neighbor segment checks, and the exact destination XY. It expands shelves and insets the flight boundary in XY by 0.37 m, the 0.27 m horizontal collider radius plus one 0.10 m heightfield cell. It uses clearance-checked straight-line shortcuts. Local control retains XYZ commands, and waypoints can be bypassed only when the next segment has clearance. [Planner](../benchmark/planner.py)
+
+Opaque returns combine floor and shelf surfaces, scripted cube surfaces, and the authored moving base boxes and rotor cylinders of peers. The observing UAV is excluded. An exposed nearest in-range ray hit qualifies an object for a slot. Static surfaces win equal-distance ties. Each observer's five slots rank by closest qualifying hit, with stable ties in scripted index order followed by controlled UAV ID. Invalid rows are zero. The raw world-aligned row retains relative center, velocity, dimensions and hit distance. Peer dimensions describe the body-aligned authored collider envelope. Hidden objects supply no state in the policy packet. PPO packs the same five rows and 36 × 4 depth ABI for historical weights. Applying historical weights here is zero-shot transfer. [Sensor](../benchmark/sensor.py) · [PPO adapter](../benchmark/navigation.py)
+
+Own state, current goal, legal sensor history, and predictions derived from those inputs are permitted. A high-level policy may also read known station positions and globally latched completion flags, and it receives its own base. The planner alone consumes nominal static geometry in the reference integration. Assignments, plans, and policy internals of other UAVs are absent from the observation contract. Both actor and critic for future unified training must use canonical opaque inputs. Simulator truth is allowed for physics, scoring, rewards, and supervised prediction labels. Legacy training and research observation assumptions are recorded in the [audit](SHARED_BENCHMARK_AUDIT.md#privileged-actor-and-critic-inputs).

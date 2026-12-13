@@ -24,6 +24,8 @@ def main():
     sys.modules['utils'] = utils
     spec.loader.exec_module(utils)
     from reference_ppo import PPO
+    from mission_runner import _ppo
+    from navigation import ppo_inputs
     from hydra import compose, initialize_config_dir
     with initialize_config_dir(config_dir=str(ROOT/'isaac-training/training/cfg'), version_base=None):
         cfg = compose(config_name='train')
@@ -37,16 +39,24 @@ def main():
     observations = Composite(agents=Composite(observation=fields, shape=(1,)), shape=(1,))
     actions = Composite(agents=Composite(action=Unbounded(shape=(1, 3)), shape=(1,)), shape=(1,))
     policy = PPO(cfg.algo, observations, actions, 'cpu')
-    policy.load_state_dict(torch.load(ROOT/'quick-demos/ckpts/navrl_checkpoint.pt', map_location='cpu', weights_only=True), strict=True)
+    checkpoint = ROOT/'quick-demos/ckpts/navrl_checkpoint.pt'
+    policy.load_state_dict(torch.load(checkpoint, map_location='cpu', weights_only=True), strict=True)
     td = observations.zero()
     td['agents','observation','direction'][0,0,0] = 1
     depth = torch.full((1,1,17,4), 4.)
-    profile = types.SimpleNamespace(horizontal=(-80,80,10))
+    profile = types.SimpleNamespace(horizontal=(-80,80,10), max_range=4.)
     td['agents','observation','lidar'] = legacy_depth(depth, 4., profile)
     with torch.no_grad(), set_exploration_type(ExplorationType.MEAN):
         action = policy(td)['agents','action']
     assert action.numel() == 3 and action.isfinite().all(), (action.shape, action)
-    print('PASS: historical PPO strict checkpoint load and synthetic canonical adapter inference (CPU)')
+    shared = _ppo(cfg, checkpoint, 'cpu')
+    packet = dict(ego=torch.tensor([0., 0., 1.2, 1., 0., 0., 0., 0., 0., 0., 0., 0., 0.]),
+                  goal=torch.tensor([0., 0., 1.2]), depth=depth[0, 0],
+                  dynamic=torch.zeros(5, 10), dynamic_valid=torch.zeros(5, dtype=torch.bool))
+    with torch.no_grad(), set_exploration_type(ExplorationType.MEAN):
+        shared_action = shared(ppo_inputs(packet, profile))['agents', 'action']
+    torch.testing.assert_close(action, shared_action)
+    print('PASS: strict PPO checkpoint load and equivalent legacy and shared adapter inference (CPU)')
 
 
 if __name__ == '__main__':

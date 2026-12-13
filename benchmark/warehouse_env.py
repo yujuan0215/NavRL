@@ -28,8 +28,9 @@ class WarehouseEnv(NavigationEnv):
         if cfg.benchmark.protocol == 'historical':
             self.lidar.cfg.ray_alignment='yaw'
         self.enable_render(not cfg.headless)
-        self._lows=torch.tensor([[x-sx/2,y-sy/2,0.] for _,x,y,sx,sy,h in SHELVES],device=self.device)
-        self._highs=torch.tensor([[x+sx/2,y+sy/2,h] for _,x,y,sx,sy,h in SHELVES],device=self.device)
+        shelves = self._terrain_shelves()
+        self._lows=torch.tensor([[x-sx/2,y-sy/2,0.] for _,x,y,sx,sy,h in shelves],device=self.device).reshape(-1, 3)
+        self._highs=torch.tensor([[x+sx/2,y+sy/2,h] for _,x,y,sx,sy,h in shelves],device=self.device).reshape(-1, 3)
         self.prev_position=torch.zeros(self.num_envs,3,device=self.device)
         self.prev_distance=torch.zeros(self.num_envs,1,device=self.device)
         self.path_length=torch.zeros(self.num_envs,1,device=self.device)
@@ -37,26 +38,36 @@ class WarehouseEnv(NavigationEnv):
         self.visible_reveals=torch.zeros_like(self.path_length)
         self.last_visible=torch.zeros(self.num_envs,5,dtype=torch.bool,device=self.device)
 
+    def _scene_layout(self):
+        return 'shelves'
+
+    def _scripted_count(self):
+        return 5
+
+    def _scripted_values(self, values):
+        return values if self._scripted_count() else values[:0]
+
     def _design_scene(self):
         import isaaclab.sim as sim
         from isaaclab.assets import RigidObject,RigidObjectCfg
-        self.cfg.env.scene='shelves'
+        self.cfg.env.scene = self._scene_layout()
         self.cfg.env_dyn.num_obstacles=0
         super()._design_scene()
-        self.cfg.env_dyn.num_obstacles=5
+        count = self._scripted_count()
+        self.cfg.env_dyn.num_obstacles = count
         self.dyn_obs_width_res=.25
         self.max_obs_3d_height=1.
         self.max_obs_2d_height=5.
-        self.dyn_obs_size=torch.full((5,3),OBSTACLE_WIDTH,device=self.device)
-        self.dyn_obs_state=torch.zeros(5,13,device=self.device)
+        self.dyn_obs_size=torch.full((count,3),OBSTACLE_WIDTH,device=self.device)
+        self.dyn_obs_state=torch.zeros(count,13,device=self.device)
         self.dyn_obs_state[:,3]=1.
-        self.dyn_obs_vel=torch.zeros(5,3,device=self.device)
+        self.dyn_obs_vel=torch.zeros(count,3,device=self.device)
         self.dyn_obs_list=[]
-        self.phase=torch.tensor([.3,1.4,2.1,3.2,4.3],device=self.device)
-        self.frequencies=torch.tensor(list(self.cfg.benchmark.scenario.frequency),device=self.device)
+        self.phase=torch.tensor([.3,1.4,2.1,3.2,4.3][:count],device=self.device)
+        self.frequencies=torch.tensor(self._scripted_values(list(self.cfg.benchmark.scenario.frequency)),device=self.device)
         self.motion_step=0
         paths=['/World/ground']
-        for i in range(5):
+        for i in range(count):
             path=f'/World/WarehouseDynamic/Obstacle_{i}'
             cfg=RigidObjectCfg(prim_path=path,
                 spawn=sim.CuboidCfg(size=(OBSTACLE_WIDTH,)*3,
@@ -71,7 +82,9 @@ class WarehouseEnv(NavigationEnv):
     def update_motion_state(self):
         scenario = self.cfg.benchmark.scenario
         center = torch.tensor([list(row) for row in scenario.center], device=self.device)
+        center = self._scripted_values(center)
         amplitude = torch.tensor([list(row) for row in scenario.amplitude], device=self.device)
+        amplitude = self._scripted_values(amplitude)
         position, velocity = motion_state(center, amplitude, self.phase, self.frequencies, self.motion_step*self.dt)
         self.dyn_obs_state[:, :3] = position
         self.dyn_obs_vel[:] = velocity
@@ -91,8 +104,8 @@ class WarehouseEnv(NavigationEnv):
 
     def set_scenario(self,seed):
         gen=torch.Generator(device=self.device).manual_seed(seed)
-        self.phase=torch.rand(5,generator=gen,device=self.device)*2*math.pi
-        self.frequencies=torch.tensor(list(self.cfg.benchmark.scenario.frequency),device=self.device)*( .8+.4*torch.rand(5,generator=gen,device=self.device))
+        self.phase=torch.rand(self._scripted_count(),generator=gen,device=self.device)*2*math.pi
+        self.frequencies=torch.tensor(self._scripted_values(list(self.cfg.benchmark.scenario.frequency)),device=self.device)*( .8+.4*torch.rand(self._scripted_count(),generator=gen,device=self.device))
         self.motion_step=0
         self.update_motion_state();self.write_motion()
         self.previous_obstacles=self.dyn_obs_state[:,:3].clone()

@@ -16,6 +16,9 @@ else
     PYTHON="$DEFAULT_RUNTIME/.venv/bin/python"
 fi
 [[ -x "$PYTHON" ]] || { echo "Runtime Python unavailable at $PYTHON" >&2; exit 1; }
+if [[ "${1:-}" == validate ]]; then
+    exec "$PYTHON" -B "$ROOT/benchmark/run.py" "$@"
+fi
 if [[ -n "${NAVRL_GPU:-}" ]]; then
     export CUDA_VISIBLE_DEVICES="$NAVRL_GPU"
 fi

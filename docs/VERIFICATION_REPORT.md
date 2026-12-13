@@ -324,3 +324,62 @@ All cases ended at the smoke cap of 64 steps (1.032258 s of simulation time at 6
 The handoff reviewed the saved final flight artifacts above without starting the simulator. Each case recorded the exact actuator hash and completed 64 steps at seed 10000. These are functional validation records. Common comparison conditions, source references, and adoption checks are in the [shared specification](BENCHMARK_SPEC.md) and [integration guide](INTEGRATION_GUIDE.md). Independent pipelines keep their own main programs.
 
 The documentation audit identified these boundaries. The runner enforces the configured 68-ray grid and five slots. Raw custom-controller readings differ from the encoded tensors used by rules and PPO, and canonical depth includes moving returns. Shelf terrain is gridded while collision scoring uses padded nominal boxes. The historical timestep request is 0.016 s, with 1/62 s measured in the validated image. The independent native runtime audit found `tqdm` and `isaaclab_contrib` missing from the inspected environment. Native simulator compatibility and SSH self-service GPU execution remain separate from the validated administrator Docker route. No implementation or experimental setting changed during the handoff.
+
+## Opt-in shared mission verification
+
+| Level | Result |
+| --- | --- |
+| Existing Isaac-free sensor and scoring contracts | **PASS**, 7 tests. |
+| Shared configuration, missions, planner, sensing and contact contracts | **PASS**, 10 tests covering all 32 axis combinations, named presets, alias conflicts, fixed placements, nominal A* clearance, service and safety precedence, timeout, slot packing, hidden-state masking, filtered contact-buffer interpretation, and a mocked four-UAV runner dispatch. |
+| PPO checkpoint | **PASS**, strict CPU load through both adapters and equivalent outputs on a matched synthetic input. |
+| Legacy compatibility review | The reference YAML and legacy reward, terminal, reset, and scoring method bodies match the audited revision. The five archived seed-10000 replay banks match one another, and the archived phases and frequencies reproduce the saved step-zero centers on CPU within floating-point tolerance. |
+| Isaac Sim initialization and short new flight | **GPU workload checks complete** on the verified Docker environment. See [handoff smoke results](#shared-mission-handoff-smokes). |
+| Complete mission execution | **Not run**. Multi-station evaluation needs the coordination group's duration list and an allocator. An end-to-end run also needs the verified GPU runtime. |
+
+Run the CPU contract tests with the full benchmark Python from the repository root. The configuration-only environment covers the `validate` command.
+
+```bash
+NAVRL_BENCHMARK_PY="$PWD/../runtimes/navrl-isaac51/.venv/bin/python"
+export PYTHONPATH="$PWD/benchmark:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+"$NAVRL_BENCHMARK_PY" -B benchmark/test_protocol.py
+"$NAVRL_BENCHMARK_PY" -B benchmark/test_scenarios.py
+"$NAVRL_BENCHMARK_PY" -B benchmark/test_policy.py
+```
+
+To regenerate the placement figure with Matplotlib installed:
+
+```bash
+MPLBACKEND=Agg "$NAVRL_BENCHMARK_PY" -B benchmark/plot_layouts.py docs/figures/shared_layouts.png
+```
+
+## Benchmark Python dependency audit
+
+The audited baseline `28cdd47` used Hydra and OmegaConf in the benchmark runner and pinned them at 1.3.2 and 2.3.0 in the native environment. The installed default benchmark interpreter is Python 3.11.13 and has both pins. The inspected system `/usr/bin/python3` is Python 3.12.3 and has neither. The historical Docker image carries its own versions and uses `/isaac-sim/python.sh`.
+
+The new configuration-only requirements reuse the native config pins, including the parser pins already in the native requirements or constraints. The slim file uses the normal resolver for the remaining transitive dependencies. Matplotlib for the figure, Torch/TorchRL/TensorDict for sensing and policy tests, and OpenUSD/PhysX bindings for simulator contact reporting were already available through the declared native packages or the supplied Isaac Sim extensions. Custom policy modules may have their own dependencies.
+
+The existing native prefix lacks the already-used `tqdm` import and the `isaaclab_contrib` registration from the pinned Lab checkout. Fresh native provisioning now declares `tqdm` explicitly and includes the source registration. Existing package pins, the installed prefix, the build constraints, and the Docker image were preserved. The setup script was syntax-checked. Fresh installation and GPU startup were outside this audit. [Python setup](INTEGRATION_GUIDE.md#choose-a-benchmark-python-environment)
+
+Pip parsed both requirement sets and the native constraints with the existing interpreter. Direct and launcher validation of `warehouse_multi` returned the same output without loading simulator, plotting, or tensor modules. System Python reported the missing module and pointed to the setup instructions.
+
+## Shared mission handoff smokes
+
+The RTX 5070 Ti ran the bounded handoff checks with the verified Isaac Sim 5.1 Docker image, the pinned Isaac Lab checkout, and fast shutdown requested. Each flight smoke used seed 10000, reached 64 steps, saved the episode metrics, and recorded no collision, boundary failure, or timeout.
+
+| Check | Saved outcome | Workspace sibling log |
+| --- | --- | --- |
+| Legacy reference | 0.625 m path length | `navrl-handoff.stU2ORGB/reference.log` |
+| `open_single` | 0.342 m path length | `navrl-handoff.OAF0Rm4X/open-single-fast-close.log` |
+| `warehouse_single` with PPO | 0.728 m path length and checkpoint hash recorded | `navrl-handoff.OAF0Rm4X/warehouse-single-ppo.log` |
+| `warehouse_multi` | Four UAVs in their base regions and 4.40 m minimum sampled center separation | `navrl-handoff.tUBQIhXm/warehouse-multi-retry.log` |
+| `open_multi` contact probe | Four UAVs and 12 stations initialized. A clean step and a deliberately induced terminal rotor contact produced `NAVRL_PEER_CONTACT_PASS`. | `navrl-handoff.tUBQIhXm/open-multi-contact.log` |
+
+All five logs contain `NAVRL_RUN_COMPLETE`. The interactive logs record workload completion and omit shell exit codes. The scope is short headless flight and the authored contact probe. Complete mission execution remains unverified.
+
+### Final handoff fixes and accepted limitations
+
+The waypoint follower now supplies a local reentry target at the UAV's current altitude when the UAV is inside the flight bounds but outside the nominal planner clearance. A* replans once the UAV returns to its planning region. The flight bounds, collision scoring, and A* clearance are unchanged. Focused regression cases cover boundary and corner reentry, shelf clearance recovery, and replanning.
+
+Shared headless evaluation with explicit fast shutdown now uses Kit's immediate close after writing its artifacts, matching the shared smoke path. A targeted dispatch check covered fast headless evaluation, init and smoke, and the ordinary close paths for legacy, GUI, and graceful execution. The five GPU handoff checks were not repeated after these changes.
+
+The handoff covers configuration, the controller and allocator interfaces, short headless flight, and the authored contact probe. The coordination group's allocator and per-station service durations are pending. Full mission execution and the final fixes on GPU remain unverified.

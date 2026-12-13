@@ -151,6 +151,7 @@ torchaudio==2.7.0+cu128
 torchrl==0.9.1
 torchvision==0.22.0+cu128
 tornado==6.5.1
+tqdm==4.66.5
 trimesh==4.5.1
 triton==3.3.0
 typing-extensions==4.12.2

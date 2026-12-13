@@ -159,9 +159,27 @@ class NavigationEnv(IsaacEnv):
         self.init_vels = torch.zeros_like(self.drone.get_velocities())
 
 
-        # LiDAR Intialization
+        # Config validation traverses RayCaster's class attributes. Construct every
+        # sensor before initialization puts a Warp mesh in the shared cache.
+        self.lidars = tuple(self._make_lidar(cfg, path, canonical) for path in self._lidar_paths())
+        for lidar in self.lidars:
+            lidar._initialize_impl()
+        self.lidar = self.lidars[0]
+        self.lidar_resolution = (self.lidar_hbeams, self.lidar_vbeams)
+
+        # start and target
+        with torch.device(self.device):
+            self.target_pos = torch.zeros(self.num_envs, self.drone.n, 3)
+            self.target_dir = torch.zeros_like(self.target_pos)
+            self.height_range = torch.zeros(self.num_envs, self.drone.n, 2)
+            self.prev_drone_vel_w = torch.zeros_like(self.target_pos)
+
+    def _lidar_paths(self):
+        return ("/World/envs/env_.*/Hummingbird_0/base_link",)
+
+    def _make_lidar(self, cfg, prim_path, canonical):
         ray_caster_cfg = RayCasterCfg(
-            prim_path="/World/envs/env_.*/Hummingbird_0/base_link",
+            prim_path=prim_path,
             offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 0.0)),
             attach_yaw_only=True,
             pattern_cfg=patterns.BpearlPatternCfg(
@@ -196,37 +214,26 @@ class NavigationEnv(IsaacEnv):
             ray_caster_cfg.attach_yaw_only = None
             ray_caster_cfg.ray_alignment = "world"
             ray_caster_cfg.max_distance = self.lidar_range + 1e-5
-        self.lidar = (WarehouseRayCaster if canonical else RayCaster)(ray_caster_cfg)
-        self.lidar._initialize_impl()
-        self.lidar_resolution = (self.lidar_hbeams, self.lidar_vbeams)
+        return (WarehouseRayCaster if canonical else RayCaster)(ray_caster_cfg)
 
-        # start and target
-        with torch.device(self.device):
-            # self.start_pos = torch.zeros(self.num_envs, 1, 3)
-            self.target_pos = torch.zeros(self.num_envs, 1, 3)
+    def _terrain_shelves(self):
+        return SHELF_LAYOUT if self.shelf_scene else []
 
-            # Coordinate change: add target direction variable
-            self.target_dir = torch.zeros(self.num_envs, 1, 3)
-            self.height_range = torch.zeros(self.num_envs, 1, 2)
-            self.prev_drone_vel_w = torch.zeros(self.num_envs, 1 , 3)
-            # self.target_pos[:, 0, 0] = torch.linspace(-0.5, 0.5, self.num_envs) * 32.
-            # self.target_pos[:, 0, 1] = 24.
-            # self.target_pos[:, 0, 2] = 2.
-
+    def _spawn_drone(self):
+        self.drone.spawn(translations=[(0.0, 0.0, 2.0)])
 
     def _design_scene(self):
         global _SHELF_TERRAIN
         self.shelf_scene = str(self.cfg.env.get("scene", "forest")) == "shelves"
         self.shelf_mesh_paths = []
-        _SHELF_TERRAIN = SHELF_LAYOUT if self.shelf_scene else []
-        if self.shelf_scene:
+        _SHELF_TERRAIN = self._terrain_shelves()
+        if self.shelf_scene or self.cfg.env.get("scene") == "open":
             self.cfg.env.num_obstacles = 0
         # Initialize a drone in prim /World/envs/envs_0
         drone_model = MultirotorBase.REGISTRY[self.cfg.drone.model_name] # drone model class
         cfg = drone_model.cfg_cls(force_sensor=False)
         self.drone = drone_model(cfg=cfg)
-        # drone_prim = self.drone.spawn(translations=[(0.0, 0.0, 1.0)])[0]
-        drone_prim = self.drone.spawn(translations=[(0.0, 0.0, 2.0)])[0]
+        self._spawn_drone()
 
         # lighting
         light = AssetBaseCfg(

@@ -1,0 +1,11 @@
+defaults:
+  - reference
+  - _self_
+
+layout: open
+num_controlled_uavs: 4
+num_scripted_obstacles: 0
+num_stations: 12
+max_episode_time_s: 120.0
+return_to_base: true
+station_service_durations_s: null

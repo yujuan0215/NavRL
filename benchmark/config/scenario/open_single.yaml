@@ -1,0 +1,11 @@
+defaults:
+  - reference
+  - _self_
+
+layout: open
+num_controlled_uavs: 1
+num_scripted_obstacles: 0
+num_stations: 1
+max_episode_time_s: 25.806451612903224
+return_to_base: false
+station_service_durations_s: null  # A one-station scenario defaults to arrival only.

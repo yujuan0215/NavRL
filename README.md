@@ -70,11 +70,20 @@ Use this platform to align experimental conditions across the group final projec
 2. Use [`docs/INTEGRATION_GUIDE.md`](docs/INTEGRATION_GUIDE.md) to map your existing pipeline to the shared settings, assess checkpoint or retraining costs, and run a short compatibility check.
 3. Read [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md#corrected-shared-benchmark-gpu-flight-smokes-2026-12-07) for the five passing flight smokes, runtime versions, actuator revision, and artifact locations. The 64-step smokes verify operation and physical flight. Navigation performance requires full paired evaluation.
 
-For the reference contract tests, run from the repository root with a Python environment that has PyTorch:
+For the reference contract tests, run from the repository root with the benchmark interpreter.
 
 ```bash
-PYTHONPATH="$PWD/benchmark:$PWD${PYTHONPATH:+:$PYTHONPATH}" python3 -B benchmark/test_protocol.py
+PYTHONPATH="$PWD/benchmark:$PWD${PYTHONPATH:+:$PYTHONPATH}" \
+  ../runtimes/navrl-isaac51/.venv/bin/python -B benchmark/test_protocol.py
 ```
+
+The opt-in `open_single`, `warehouse_single`, `open_multi`, and `warehouse_multi` scenarios share deterministic stations and bases, canonical sensing and flight control, and a nominal-map A* planner. The default runner still selects the original reference scenario. From the repository root, use the existing benchmark interpreter for configuration validation.
+
+```bash
+../runtimes/navrl-isaac51/.venv/bin/python -B benchmark/run.py validate --scenario warehouse_multi
+```
+
+For a new checkout, the [Python setup instructions](docs/INTEGRATION_GUIDE.md#choose-a-benchmark-python-environment) show how to install only the configuration dependencies or select the simulator runtime. See the [shared mission integration guide](docs/INTEGRATION_GUIDE.md#run-an-opt-in-shared-mission) for GPU initialization, bounded smokes, and policy adapters. The [scenario specification](docs/BENCHMARK_SPEC.md#opt-in-shared-missions) includes the placement map and episode rules. Multi-station evaluation requires the coordination group's approved service durations and an allocator.
 
 For reference GPU validation, the host administrator uses the original Isaac Sim 5.1 image and the pinned Isaac Lab source. For a new host, follow [`docs/DOCKER_VALIDATION_RUNBOOK.md`](docs/DOCKER_VALIDATION_RUNBOOK.md) before launching. Members can also run one reference smoke from an existing configured Kit session using the integration guide. The optional native runtime has separate compatibility limits.
 

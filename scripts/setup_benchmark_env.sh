@@ -58,7 +58,10 @@ fi
 # Load the pinned Lab source directly. Its optional livestream dependencies
 # conflict with the HTTP stack pinned by the Isaac Sim 5.1 wheels.
 SITE_PACKAGES="$("$PYTHON" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
-printf '%s\n' "$RUNTIME/IsaacLab/source/isaaclab" "$RUNTIME/IsaacLab/source/isaaclab_assets" > "$SITE_PACKAGES/navrl_isaaclab.pth"
+printf '%s\n' \
+    "$RUNTIME/IsaacLab/source/isaaclab" \
+    "$RUNTIME/IsaacLab/source/isaaclab_assets" \
+    "$RUNTIME/IsaacLab/source/isaaclab_contrib" > "$SITE_PACKAGES/navrl_isaaclab.pth"
 "$PYTHON" -I - "$RUNTIME/IsaacLab" <<'PYTHON'
 import importlib.util
 from pathlib import Path
@@ -70,6 +73,7 @@ checkout = Path(sys.argv[1]).resolve()
 for name, origin in (
     ("isaaclab", isaaclab.__file__),
     ("isaaclab_assets", getattr(importlib.util.find_spec("isaaclab_assets"), "origin", None)),
+    ("isaaclab_contrib", getattr(importlib.util.find_spec("isaaclab_contrib"), "origin", None)),
 ):
     expected = checkout / "source" / name / name / "__init__.py"
     if not origin or Path(origin).resolve() != expected:

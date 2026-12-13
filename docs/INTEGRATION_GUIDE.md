@@ -88,6 +88,7 @@ Worktree-only restore can create untracked files. Review them directly, then sta
 
 | Repository-relative paths | Purpose and dependencies | Reuse and checkpoint implications |
 | --- | --- | --- |
+| `benchmark/requirements-config.txt` | Pinned Hydra, OmegaConf, and parser dependencies for CPU configuration validation. The native runtime requirements include this file. | **Direct** in an independent Python environment or an existing compatible benchmark runtime. |
 | `isaac-training/training/cfg/train.yaml`, `isaac-training/training/cfg/drone.yaml`, `isaac-training/training/cfg/ppo.yaml`, `isaac-training/training/cfg/wm.yaml`, `isaac-training/training/cfg/sim.yaml`, `isaac-training/training/scripts/utils.py` | Existing Hydra composition and NavRL math/model utilities. The runner binds the intended utilities as `utils`. | **Adapt** the imports when keeping your own main. Reuse the reference policy settings only for matching weights. Preserve your existing model and training config otherwise. |
 | `isaac-training/third_party/OmniDrones/` plus `benchmark/compat/isaac-training/third_party/OmniDrones/` | Vendored library and Isaac Sim 5.1 / Isaac Lab 2.3.2 overlay. The launcher stages the base and then the overlay. Directly relevant actuator, robot and controller files are listed below. | **Adapt** as a dependency set. Keep the import order, assets and verified actuator with matching simulator views. Copying just the corrected file into a different backend requires an audit of force submission and an actual flight check. Correcting dynamics can change behaviors learned with another backend. |
 | `scripts/navrl_benchmark.sh` | Bash reference launcher for the benchmark, runtime selection, overlay staging and Python paths. Needs both trees above and the configured Kit or Python environment. | **Direct** for the reference runner with the full tree. Use it as a **reference** for staging if your own main already runs under Kit. Record the runtime and effective imported actuator for comparability. |
@@ -132,10 +133,10 @@ benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/views/__init_
 
 The environment and evaluator currently share simulator startup, layout initialization and imports. For a different backend, reuse the tested sensor and layout functions and the shared data first. If several members need a standalone evaluator or a registry of independently configured scenes, discuss an explicit config argument and a simulator-independent episode-record interface before extracting anything.
 
-Hydra users can inspect the YAML defaults without starting Isaac Sim. From the platform checkout, choose a Python environment with Hydra and OmegaConf.
+Inspect the YAML defaults without starting Isaac Sim using an interpreter from [the Python setup instructions](#choose-a-benchmark-python-environment). This example selects the default shared native interpreter.
 
 ```bash
-PYTHON=python3
+PYTHON=../runtimes/navrl-isaac51/.venv/bin/python
 "$PYTHON" -B - <<'PY'
 from pathlib import Path
 from hydra import compose, initialize_config_dir
@@ -153,7 +154,7 @@ Keep lateral movement or a fixed side-peek route in the method’s own controlle
 1. Run the reference contract tests on a Python interpreter with PyTorch. From the platform checkout:
 
    ```bash
-   PYTHON=python3
+   PYTHON=../runtimes/navrl-isaac51/.venv/bin/python
    PYTHONPATH="$PWD/benchmark:$PWD${PYTHONPATH:+:$PYTHONPATH}" \
      "$PYTHON" -B benchmark/test_protocol.py
    ```
@@ -187,3 +188,112 @@ A host administrator can run the full reference validation suite from the reposi
 The reference evaluator accepts `--scenario-bank <file>` and saves `benchmark.yaml`, `resolved.yaml`, `runtime.json`, `scenario_bank.json`, and `episodes.json`. Full `eval` also writes `summary.json`. The existing PPO checkpoint requires the reference policy structure. Canonical input to historical weights is a zero-shot check. Use only trusted checkpoints.
 
 For runtime installation and portability, see the [Docker runbook](DOCKER_VALIDATION_RUNBOOK.md). The optional native installer is [`scripts/setup_benchmark_env.sh`](../scripts/setup_benchmark_env.sh). Native simulator execution has separate verification limits; check imports and simulator startup in the chosen environment before relying on it.
+
+## Choose a benchmark Python environment
+
+`validate` needs Hydra and OmegaConf and their parser dependencies. It exits before importing PyTorch or Isaac Sim. The original shared runner already used Hydra and OmegaConf for config composition. Figure generation uses Matplotlib, and the policy and scenario contract tests use the PyTorch stack. Those packages were already declared in the [native benchmark requirements](../benchmark/requirements.txt). OpenUSD and PhysX bindings used by peer sensing and contact reporting come from Isaac Sim.
+
+**Existing native benchmark environment.** Run from the repository root. The default workspace layout puts the interpreter one level above this checkout. If your runtime is elsewhere, use its `.venv/bin/python` path.
+
+```bash
+NAVRL_CONFIG_PY="$PWD/../runtimes/navrl-isaac51/.venv/bin/python"
+"$NAVRL_CONFIG_PY" -B -c 'import sys, hydra, omegaconf; print(sys.executable, hydra.__version__, omegaconf.__version__)'
+"$NAVRL_CONFIG_PY" -B benchmark/run.py validate --scenario warehouse_multi
+```
+
+**Existing benchmark Docker image.** In the configured container at the repository root, use its packaged Kit Python. Keep the image's installed versions.
+
+```bash
+NAVRL_PYTHON=/isaac-sim/python.sh bash scripts/navrl_benchmark.sh validate --scenario warehouse_multi
+```
+
+**New checkout for configuration work.** Use Python 3.11 with `venv` available. These commands create a separate environment outside the checkout and install the [configuration requirements](../benchmark/requirements-config.txt) there.
+
+```bash
+NAVRL_CONFIG_VENV="$PWD/../runtimes/navrl-config"
+python3.11 -m venv "$NAVRL_CONFIG_VENV"
+NAVRL_CONFIG_PY="$NAVRL_CONFIG_VENV/bin/python"
+"$NAVRL_CONFIG_PY" -m pip install -r benchmark/requirements-config.txt
+"$NAVRL_CONFIG_PY" -B benchmark/run.py validate --scenario warehouse_multi
+```
+
+If your machine has uv and lacks Python 3.11, use uv for both steps in the separate environment.
+
+```bash
+NAVRL_CONFIG_VENV="$PWD/../runtimes/navrl-config"
+uv venv --python 3.11.13 "$NAVRL_CONFIG_VENV"
+uv pip install --python "$NAVRL_CONFIG_VENV/bin/python" -r benchmark/requirements-config.txt
+"$NAVRL_CONFIG_VENV/bin/python" -B benchmark/run.py validate --scenario warehouse_multi
+```
+
+**New checkout for simulation.** Use the group's original Isaac Sim 5.1 image and pinned Isaac Lab source. The [Docker runbook](DOCKER_VALIDATION_RUNBOOK.md#administrator-setup-script) gives the administrator commands for importing and validating the image, and the [mission runtime commands](#run-an-opt-in-shared-mission) use that image as provisioned. For an optional native setup on Linux x86-64, install uv for your account and provision a fresh prefix. This installer installs the pinned GPU wheels and registers the pinned Isaac Lab sources. Existing prefixes marked `ready` only receive a read-only `pip check` when the setup script is rerun.
+
+```bash
+NAVRL_NATIVE_RUNTIME="$PWD/../runtimes/navrl-isaac51"
+# Choose a fresh path if the default prefix is already in use.
+bash scripts/setup_benchmark_env.sh --runtime "$NAVRL_NATIVE_RUNTIME"
+NAVRL_PYTHON="$NAVRL_NATIVE_RUNTIME/.venv/bin/python" \
+  bash scripts/navrl_benchmark.sh validate --scenario warehouse_multi
+NAVRL_PYTHON="$NAVRL_NATIVE_RUNTIME/.venv/bin/python" \
+  bash scripts/navrl_benchmark.sh check --headless --shutdown-mode fast
+```
+
+Native configuration validation and the Docker flight checks have separate verification records. The native bootstrap now declares the overlay's existing `tqdm` import and registers `isaaclab_contrib` alongside the other pinned sources for fresh setups. Full native simulator startup still requires a runtime smoke check. [Verification report](VERIFICATION_REPORT.md#benchmark-python-dependency-audit)
+
+## Run an opt-in shared mission
+
+Run from the repository root using the configuration interpreter selected [above](#choose-a-benchmark-python-environment). Set `NAVRL_CONFIG_PY` to that interpreter. These commands perform configuration checks on CPU.
+
+```bash
+for preset in open_single warehouse_single open_multi warehouse_multi; do
+  "$NAVRL_CONFIG_PY" -B benchmark/run.py validate --scenario "$preset"
+done
+
+"$NAVRL_CONFIG_PY" -B benchmark/run.py validate --scenario open_single \
+  --override scenario.layout=warehouse --override scenario.num_controlled_uavs=4 \
+  --override scenario.num_scripted_obstacles=5 --override scenario.num_stations=8 \
+  --override scenario.return_to_base=true --override scenario.max_episode_time_s=120
+```
+
+For runtime checks, use the original Isaac Sim 5.1 image with the pinned Isaac Lab imports, following the [Docker runbook](DOCKER_VALIDATION_RUNBOOK.md#bounded-r580-validation-suite). In that configured Kit session, run the following from the repository root. Use a writable results directory outside the checkout.
+
+```bash
+export NAVRL_PYTHON=/isaac-sim/python.sh
+RUN_PARENT="$(mktemp -d /tmp/navrl-shared.XXXXXXXX)"
+for preset in open_single warehouse_single open_multi warehouse_multi; do
+  bash scripts/navrl_benchmark.sh init --scenario "$preset" --headless \
+    --shutdown-mode fast --output-dir "$RUN_PARENT/${preset}-init"
+  bash scripts/navrl_benchmark.sh smoke --scenario "$preset" --headless \
+    --shutdown-mode fast --output-dir "$RUN_PARENT/${preset}-smoke"
+done
+bash scripts/navrl_benchmark.sh init --scenario open_multi --verify-peer-contact \
+  --headless --shutdown-mode fast --output-dir "$RUN_PARENT/open_multi-contact"
+bash scripts/navrl_benchmark.sh smoke --headless --shutdown-mode fast \
+  --output-dir "$RUN_PARENT/reference"
+bash scripts/navrl_benchmark.sh smoke --scenario warehouse_single --method ppo \
+  --checkpoint quick-demos/ckpts/navrl_checkpoint.pt --headless --shutdown-mode fast \
+  --output-dir "$RUN_PARENT/warehouse-single-ppo"
+```
+
+`init` builds the scene and verifies reset. The explicit contact probe takes one step from separated bases, then positions two UAVs so only rotor bodies overlap and checks that contact terminates the episode. Require `NAVRL_PEER_CONTACT_PASS` and a successful process exit for the probe. A plain `smoke` uses seed 10000 and at most 64 physics ticks. Single-UAV, single-station smokes exercise the example controller by default. Team smokes without an allocator hold at the bases to exercise flight control, visibility and contact reporting. A smoke cap is not a mission timeout. None of these checks establishes complete mission execution.
+
+### Use a coordination policy
+
+Pass `--allocator your_package.your_module:create`, where the factory accepts the method config dictionary and returns an independent instance for each UAV. Each instance has `reset(seed=..., map_prior=None)` and `__call__(view, observation)`. `view` is a `MissionView` with the 1-based UAV ID, own base, and immutable station snapshots. The observation is that UAV's opaque sensor packet. Return a station ID such as `S01`, or `None` to hold. The evaluator manages the return-to-base objective after the last service. Other UAVs' assigned stations and routes are absent from this interface. The allocator can use its own predictor from legal observation history.
+
+The coordination group's duration list was unavailable. When the group supplies it, set `DURATIONS_YAML` to the approved 12-number YAML list in S01–S12 order, and `ALLOCATOR` to its module and factory name. This example evaluates just one seed.
+
+```bash
+: "${DURATIONS_YAML:?Set the approved per-station YAML list}"
+: "${ALLOCATOR:?Set the coordination policy module:factory}"
+bash scripts/navrl_benchmark.sh eval --scenario warehouse_multi --allocator "$ALLOCATOR" \
+  --override "scenario.station_service_durations_s=$DURATIONS_YAML" \
+  --override 'evaluation.seeds=[10000]' --headless --shutdown-mode fast \
+  --output-dir "$RUN_PARENT/warehouse-multi-mission"
+```
+
+### Use a navigation policy
+
+The local factory and reset hook have the existing custom-controller signatures. Use `--method your_package.your_module:create` to replace the example local policy. Each call receives the policy's own `ego`, `depth`, `hit`, `dynamic`, `dynamic_valid`, and the current world XYZ `goal` or waypoint. Return three finite world-frame velocity values in m/s. The runner applies the shared velocity envelope and Lee controller. History can be kept inside the per-UAV instance. PPO inference uses `--method ppo --checkpoint PATH` with a strict checkpoint load and per-UAV feature packing. The adapter can change performance through visibility and goal geometry without changing checkpoint keys or action dimensions. The shared mission runner is an evaluator. Its TorchRL reward field is a zero placeholder, and legacy training programs retain their reward and observation contracts.
+
+The global planner can also be imported as `planner.GlobalPlanner` by either group. Its constructor takes a `NominalMap`, and `plan(position, destination)` returns world XYZ waypoints. For standalone use, expose the planner only to nominal static data. Plan again when the destination changes, and handle an explicit planning error if an endpoint or path falls outside nominal clearance. The local policy can use an independent predictor from its permitted sensor history. Use the [benchmark specification](BENCHMARK_SPEC.md#opt-in-shared-missions) for field meanings, coordinates, and information policy.
