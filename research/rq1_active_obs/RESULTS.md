@@ -410,3 +410,95 @@ Welch t（自由轉頭 vs 頭固定）：所有場景的 success 和 ret 都不�
 - `shared_env3d.py` 新增 `z_bounds`；`(0.9, 1.5)` 是移動方塊完全擋住的飛行帶（方塊中心 1.2 ± 0.1 m、外擴半高 0.42 m），不能飛越或從下方鑽過。條件 `s3z_*`（共同規範 160° 感測：−80…80 每 10° × 4 層）與 `s3z90_*`（90° 具名變體）。
 - 規則（1024 回合）：160° 只看前方 99.7% ≈ 全知 99.9%（看沒有價值）；90° 停下左右看 91.0% vs 同樣停下只看前方 80.7%（資訊值 10 分）。
 - 學習檢查進行中（50 輪時撞機 100% → 9%、成功率仍 0，確認沒有學成懸停前不交付）。腳本 `next_batch_3d_b.sh`（規則 + 38 runs）。
+
+### 7.14 共同平台接入（2026-12-13，Isaac Sim `warehouse_single`，頭固定 3 個模型，零樣本）
+分支 `integrate/rq1-shared-v1`（從 `research/rq1-active-obs` 17be058 開出）。共同平台 `feat/shared-benchmark` 384d6bc 只讀取、沒有修改。
+
+**程式與設定**
+- `isaac_bridge/rq1_adapter.py`：`--method rq1_adapter:create`。共同平台觀測 → 194 維；10 Hz 決策（每 6/7 個 62 Hz tick 一次，取最近的 tick），同一動作維持到下次決策，GRU 只在決策時更新、每回合歸零；平均動作夾到 [−1, 1] → 世界座標速度（水平 × 1.3038 並限制合速度、垂直 × 0.45），a[3] 不用。`Policy` 類別直接從 `train.py` 原始碼編譯（`train.py` import 的 `warehouse_env`、`shared_env` 和共同平台同名，不能直接 import）。
+- `benchmark/config/sensor/rq1_fov90.yaml`（horizontal `[-45, 45, 10]`，其餘同 reference）、`benchmark/config/rq1_fov90.yaml`（只把 sensor 換成 rq1_fov90）。共同預設檔都沒動。
+- `isaac_bridge/run_rq1.py`：研究端的啟動程式。直接呼叫共同的 `run.py` 函式和 `mission_runner.run_missions`，只有三點不同：(1) 可選 `--config rq1_fov90`（共同 `run.py` 只讀 `benchmark`，而且只接受 `[-80, 80, 10]`）；(2) 評估端補算最小靜態／動態距離（定義同 `warehouse_env.py`：機體中心到未外擴的貨架／0.44 m 方塊，reset 和每個 tick 取樣；`warehouse_single` 的 episode 紀錄沒有這兩項）並存每 tick 軌跡；(3) 把感測器方位格和物理頻率傳給 adapter。這些真值只用於評分，不給 policy。
+- `isaac_bridge/run_isaac.sh`：用 `git archive 384d6bc` 匯出共同程式（不讀工作目錄），加上上面兩個 YAML，在自己的 `docker run --rm` 容器（image `edf574f8`，Isaac Lab 37ddf62 唯讀掛載；沒有使用別人的 `isaac-sim-gui` 容器）裡執行；checkpoint 唯讀掛載。`summarize_isaac.py` 彙整。
+- 環境：RTX 5060 Ti、driver 580.178.04、Isaac Sim 5.1.0-rc.19、Isaac Lab 0.54.2、PyTorch 2.7.0+cu128，actuator 6b761c7（SHA-256 a784f9c0…，`runtime.json` 自動核對）。每個輸出資料夾都有 `benchmark.yaml`、`resolved.yaml`、`runtime.json`、`scenario_bank.json`、`episodes.json`、`summary.json`、`rq1_run.json`（零樣本原因、checkpoint／adapter 雜湊）、`trajectories/`。注意：共同的 `runtime.json` 只在 `--method ppo` 時把 `zero_shot_transfer` 設為 true，所以這裡寫 false；以 `rq1_run.json` 為準（全部是零樣本）。
+
+**指令**（在整合 worktree 的 `research/rq1_active_obs/` 底下）
+```bash
+~/miniforge3/bin/python isaac_bridge/test_adapter.py --runs <NavRL>/research/rq1_active_obs/runs_3d \
+    --shared <shared-benchmark worktree> --out isaac_runs/interface_test.json
+bash isaac_bridge/run_isaac.sh pipecheck2_fov90_canon smoke rq1_fov90 s3_canon_fix_s0          # 共同 64-tick smoke
+for c in s3_cross_fix_s0 s3_lane_trig_fix_s0 s3_canon_fix_s0; do                               # 整回合 smoke，seed 10000
+  bash isaac_bridge/run_isaac.sh smoke_fov90_$c eval rq1_fov90 $c --override 'evaluation.seeds=[10000]'; done
+for cfg in rq1_fov90:fov90 benchmark:ref160; do for c in s3_cross_fix_s0 s3_lane_trig_fix_s0 s3_canon_fix_s0; do
+  bash isaac_bridge/run_isaac.sh eval_${cfg#*:}_$c eval ${cfg%%:*} $c; done; done                  # 72 回合，seed 10000–10011
+~/miniforge3/bin/python isaac_bridge/summarize_isaac.py
+# 容器內實際執行：/isaac-sim/python.sh -B /workspace/rq1/run_rq1.py eval --config {rq1_fov90|benchmark} \
+#   --scenario warehouse_single --method rq1_adapter:create \
+#   --override method.checkpoint=/inputs/runs_3d/<cond>/policy.pt --output-dir /outputs/<name> --shutdown-mode fast
+```
+
+**介面測試**（`isaac_runs/interface_test.json`，全部通過）
+- 3 個 checkpoint 都能 strict 載入（obs 194、act 4），和 `train.Policy` 的 20 步 GRU 輸出完全相同（差 0）。
+- 觀測對照：在 3D 環境用 checkpoint 自己飛出的 704 個狀態上，用共同平台的 `sensor.pattern` / `sensor.sense` 做出共同格式的觀測，再經 adapter 轉換，和 `SharedWarehouseEnv3D.observe()` 比較。
+  - 360°、只打靜態物體：除了障礙欄位外整個向量一致（誤差 6e−7）→ 順序、單位、座標系正確。
+  - 90°：自身 10 維完全一致；障礙欄位 704/704 一致。LiDAR 只有 9/36 個方位有值，其餘填「沒打到」。
+  - 160°：17/36 個方位有值；障礙欄位 87–93% 一致，因為看得到的方塊比訓練時多。
+  - 數值範圍約 −2.1…2.0（和訓練相同；速度 / 1.5 會超過 1）。
+- 90° 相機的方位是 −45、−35…45，和 LiDAR 的 10° 格（0、±10…）差 5°，所以 −40…40 每格取兩側射線中比較近的讀數；在這 9 格上和真正 10° 射線的平均差 0.071。
+- 動作：(1,1,1,·) → (0.922, 0.922, 0.45)；超出範圍會夾住。決策 tick：0, 6, 12, 19, 25, 31, 37, 43, 50, 56…（9.98 Hz）；GRU 只在決策時變；reset 會歸零。
+- Isaac 裡實測：決策 10.0–10.15 Hz，間隔只有 6/7 tick；yaw 漂移 ≤ 0.034 rad（例外見下面的「接觸」）。
+
+**結果**（`isaac_runs/summary_isaac.json`；抵達時間、路徑長只算成功回合；距離是「每回合最小值」的平均 / 最小）
+
+| 模型 | 相機 | 成功 | 撞貨架 | 撞移動障礙 | 出界 | 逾時 | 抵達 s | 路徑 m | 最小靜態距離 m | 最小動態距離 m | 中段平均 z | 最高 z |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| s3_cross_fix_s0 | 90° | **5/12** | 3 | 4 | 0 | 0 | 13.03 | 13.16 | 0.29 / 0.20 | 0.39 / 0.21 | 1.69 | 1.89 |
+| s3_lane_trig_fix_s0 | 90° | 0/12 | 0 | 0 | **12** | 0 | — | — | 0.71 / 0.67 | 1.57 / 0.43 | 1.98 | 2.20 |
+| s3_canon_fix_s0 | 90° | 0/12 | **12** | 0 | 0 | 0 | — | — | 0.23 / 0.20 | 2.81 / 1.78 | — | 2.05 |
+| s3_cross_fix_s0 | 160°（零樣本） | 1/12 | 3 | **8** | 0 | 0 | 11.34 | 12.81 | 0.33 / 0.20 | 0.42 / 0.16 | 1.37 | 1.59 |
+| s3_lane_trig_fix_s0 | 160°（零樣本） | **12/12** | 0 | 0 | 0 | 0 | 11.33 | 13.26 | 0.37 / 0.31 | 0.46 / 0.29 | 1.86 | 2.15 |
+| s3_canon_fix_s0 | 160°（零樣本） | 0/12 | 0 | 0 | **12** | 0 | — | — | 0.47 / 0.37 | 2.44 / 1.71 | 2.15 | 2.20 |
+
+seed 10000 的整回合 smoke（90°）：cross 成功（12.8 s、13.0 m），lane_trig 3.0 s 出界（z=2.2008），canon 3.5 s 撞貨架。我們模擬器裡同樣這三個 seed 是 100%、t_goal ≈ 10.1 s（7.12）。
+
+- **lane_trig_fix**：90° 時一直下爬升指令（a[2] ≈ +1.2），3 s 從天花板 2.2 m 出界；160° 則在 z≈1.9–2.1 停住、12/12 成功、11.2 s。
+- **canon_fix**：90° 往 y≈−2.6 的側走道衝，12 次都在 (−5.4, −3.2) 撞貨架角；那個角在 −60°…−90° 方向，在 90° 視野外（訓練時 360° LiDAR 看得到）。160° 不撞貨架，但一路爬到 2.2 出界。
+- **cross_fix**：90° 撞移動障礙的 4 次都在路口 x≈±2（z≈1.5，在撞機帶內）；160° 時飛得比較低（中段 z≈1.37），8 次撞移動障礙分布在 x −4.9…1.9。這個模型訓練時只有方塊 0、1，Isaac 多了中央走道的方塊 2。
+- 加總：靜態 LiDAR 的涵蓋範圍會決定這些模型的高度行為，換一個視野結果就翻轉（lane_trig 0 ↔ 12、cross 5 ↔ 1）。所以這些數字代表的是「感測器零樣本」，不是模型在共同規範下的能力。
+
+**飛行高度：在 Isaac 也會從方塊上方飛過去 → 需要組內討論的共同規範問題**
+- 有爬高：lane_trig 160° 中段平均 z 1.86（我們的模擬器 1.77–1.81）、最高 2.15；cross 90° 1.69；canon 爬到 2.0–2.2。
+- 真的從方塊上方飛過：方塊的水平距離 < 0.42 m（在外擴的範圍內）但高度差 ≥ 0.42 m 的情形，lane_trig 160° 有 7 次（5/12 回合，全部成功），cross 90° 4 次，lane_trig 90° 2 次。方塊水平距離 < 1 m 時，高度差（各回合中位數的平均）：lane_trig 160° 0.67 m、cross 90° 0.52 m（撞機門檻 0.42）。
+- 規範的撞機帶（方塊中心 1.2 ± 0.1、半邊 0.22、外擴 0.20）是 z∈[0.78, 1.62]，可飛範圍是 0.35–2.2，所以有一半以上的高度不會被方塊擋住。這和 7.12 一樣，代表共同規範的移動障礙可以用高度閃過。可能的做法：移動障礙做成擋住整個可飛高度的柱子／人、限制飛行帶（例如我們 3D-B 的 z∈[0.9, 1.5]）、或在評分裡加上高度限制。需要組內決定。
+- 另一個失敗模式是爬過頭（z > 2.2 出界）：lane_trig 90° 12/12、canon 160° 12/12。
+
+**相容性判斷：只靠 adapter 不夠，需要重訓（或至少微調）**
+- 介面本身是對的：維度、順序、單位、座標系、決策頻率都測過；Isaac 的速度追蹤也正常（指令 1.30 → 實際約 1.19 m/s，水平穩態少約 8%；垂直 0.45 → 0.41）。
+- 失敗主要來自觀測：訓練時是 360° 靜態 LiDAR（不會打到移動障礙），共同平台只給前方的深度（還會打到移動方塊）。換視野結果就翻轉，表示零樣本結果不能代表模型能力。
+- 動力學的影響（一階延遲 vs Hummingbird + Lee）這次沒有獨立分出來。建議下一步做兩件小事：(a) 在我們的 3D 模擬器裡把 LiDAR 換成前方 90°／160°、含移動方塊，評估現有 checkpoint（不訓練），看能不能重現 Isaac 的失敗，藉此分開「感測器」和「動力學」的影響；(b) 若是感測器造成，就用共同平台實際能給的觀測（前方深度、含移動方塊）在 3D 模擬器重訓，再回 Isaac 評估。這兩項這次都沒做（不在授權範圍）。
+
+**自由轉頭的模型需要什麼（只回報，沒有改共同介面）**
+- 動作介面要多一個分量：轉頭速率（或目標 yaw）。共同的 custom controller 目前只接受 3 個速度值；`mission_runner._step` 呼叫 `flight(ego, target_vel=...)` 時沒有給 `target_yaw`。Lee 的 `forward` 本身已經可以接受 `target_yaw`，所以 runner 要把轉頭速率積分成目標 yaw 傳進去。
+- 規範要新增轉頭速率上限（我們用 0.8 rad/s），寫進 limits 設定。
+- 感測器已經是 yaw-only 掛載、會跟著機身轉（`sensor.rotate_yaw`），這部分不用改。
+- 這屬於規範列出的具名變體「separately steered sensing」，組內要先約定好其他方法在同樣條件下怎麼比。
+
+**接 planner 的航點（這次沒做）**
+- 共同 runner 給的 `goal` 是 A* 航點。B01 → S01 沿 y=0 是直線可達，所以一開始航點就是 S01；但無人機偏離 y≈0、或離開規劃區時，runner 會換成中途航點或 reentry 點。這次 runner 的 goal 和 S01 不同的比例：canon 77–82%、cross 21–32%、lane_trig 0–8%。
+- adapter 這次照指示一律餵 S01（`goal_source=final`），差異只記錄下來。改餵航點用 `--override method.goal_source=runner`。
+- 改餵航點的差異：policy 只學過固定終點；航點的 z 是 1.2，會改變「指向目標的 3D 單位向量」和距離；每次換航點，目標向量會突然跳一下。
+
+**接 `warehouse_multi` 還缺什麼**
+1. 組內協調組尚未提供 12 個站點的服務時間（`scenario.station_service_durations_s`）和 allocator（`--allocator`）。沒有這兩項，共同 runner 無法評估。
+2. policy 只學過 B01 → S01 這組固定起終點。多站任務要從任意起點飛到任意站點並回基地，需要用隨機起終點重訓，或改成跟隨航點的 policy；adapter 也要改用 runner 給的 goal。
+3. 其他 UAV 會出現在深度和障礙欄位裡，尺寸和速度分布都和 0.44 m 方塊不同；訓練時沒見過，也沒有 UAV 互撞的情境。
+4. `warehouse_multi` 預設沒有移動方塊（`num_scripted_obstacles=0`），這次的 RQ1 情境在那裡不成立。
+5. 工具面：`run_rq1.py` 目前不接受 allocator，而且只允許單機。一個 UAV 一個 adapter 實例（各自的 GRU）的寫法已經支援多機。
+
+**其他不相容處和建議討論的規範修改**
+1. 共同 `run.py` 寫死 160° 射線格和 `benchmark` 設定，具名的感測器變體不能用共同 CLI 跑（規範也寫「A YAML edit alone cannot activate those variants」）。建議加 `--config` 或一份允許的變體清單。
+2. `warehouse_single`（mission 路徑）的 episode 紀錄沒有最小靜態／動態距離，只有 legacy reference 路徑有。建議補上，各組才有共同的安全距離指標。
+3. **評分外擴 0.20 m 小於 Hummingbird 碰撞體的水平半徑 0.27 m**：cross 90° seed 10006 在 (0.43, −0.58, 1.84) 離貨架面 0.22 m，沒有被判撞機，但 yaw 在 1 s 內從 0 變成 −1.12 rad，看起來是實際碰到了。之後因為 Lee 以目前的 yaw 為目標，機頭和感測器就一直偏著（該回合仍然成功）。建議外擴改成 ≥ 0.27 m、把實體接觸也算進去，或固定目標 yaw = 0。
+4. 共同的深度通道會打到移動方塊；我們的 LiDAR 只打靜態物體、移動障礙另外放在欄位裡。共同平台沒有 360° 的靜態 LiDAR；這是感測器、不是地圖先驗，能不能當作具名變體，需要組內決定。
+5. 90° 設定 `[-45, 45, 10]` 沒有 0° 那條射線，也對不上 10° 的 LiDAR 格（見介面測試）。如果組內要採用 90° 變體，建議改用 `[-40, 40, 10]`（9 條）或 5° 間隔，比較好對齊。
+6. 決策頻率：我們是 10 Hz、動作維持，共同平台是每個 tick 一個指令。依規範這屬於各方法自己的控制策略，但要寫明。逾時：我們 25 s，共同 25.8 s，可以忽略。
+7. 開發時有兩次 64-tick 的管線檢查。第一次是 adapter 自己的彙整程式出錯（索引錯一格），該輸出已刪除、沒有 commit；第二次 `pipecheck2_fov90_canon` 正常。

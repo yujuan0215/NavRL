@@ -1,0 +1,213 @@
+{
+ "load": {
+  "s3_cross_fix_s0": {
+   "strict_load": true,
+   "obs_dim": 194,
+   "act_dim": 4,
+   "cfg": {
+    "env": "shared3d",
+    "obs_mode": "mask",
+    "recurrent": true,
+    "r_obs": 0.0,
+    "fov": 90.0,
+    "prox_mode": "speed",
+    "yaw_fixed": true,
+    "movers": "canonical",
+    "mover_active": [
+     1,
+     1,
+     0,
+     0,
+     0
+    ]
+   },
+   "max_abs_output_diff": 0.0
+  },
+  "s3_lane_trig_fix_s0": {
+   "strict_load": true,
+   "obs_dim": 194,
+   "act_dim": 4,
+   "cfg": {
+    "env": "shared3d",
+    "obs_mode": "mask",
+    "recurrent": true,
+    "r_obs": 0.0,
+    "fov": 90.0,
+    "prox_mode": "speed",
+    "yaw_fixed": true,
+    "movers": "lanes",
+    "corner": true,
+    "corner_mode": "trigger",
+    "p_corner": 0.5
+   },
+   "max_abs_output_diff": 0.0
+  },
+  "s3_canon_fix_s0": {
+   "strict_load": true,
+   "obs_dim": 194,
+   "act_dim": 4,
+   "cfg": {
+    "env": "shared3d",
+    "obs_mode": "mask",
+    "recurrent": true,
+    "r_obs": 0.0,
+    "fov": 90.0,
+    "prox_mode": "speed",
+    "yaw_fixed": true,
+    "movers": "canonical"
+   },
+   "max_abs_output_diff": 0.0
+  }
+ },
+ "action": {
+  "forward": [
+   1.30384,
+   0.0,
+   0.0
+  ],
+  "diagonal_clipped": [
+   0.92195,
+   0.92195,
+   0.45
+  ],
+  "out_of_range": [
+   1.30384,
+   0.0,
+   -0.45
+  ],
+  "half": [
+   0.65192,
+   -0.65192,
+   0.225
+  ]
+ },
+ "schedule": {
+  "decision_ticks_first_2s": [
+   0,
+   6,
+   12,
+   19,
+   25,
+   31,
+   37,
+   43,
+   50,
+   56,
+   62,
+   68,
+   74,
+   81,
+   87,
+   93,
+   99,
+   105,
+   112,
+   118
+  ],
+  "gaps": [
+   6,
+   7
+  ],
+  "mean_hz": 9.983050847457626,
+  "hidden_updates_only_on_decisions": true,
+  "first_velocity": [
+   0.4355,
+   -0.8056,
+   0.0408
+  ]
+ },
+ "parity": {
+  "s3_canon_fix_s0": {
+   "full360": {
+    "n": 704,
+    "ego_max": 0.0,
+    "slot_exact": 0,
+    "lidar_in_max": 0.0,
+    "lidar_in_mean": 0.0,
+    "lidar_out_nonzero": 0,
+    "vis_train": 0,
+    "vis_adapter": 0,
+    "bins_filled": 36,
+    "obs_min": -0.847403883934021,
+    "obs_max": 1.0,
+    "full_max": 5.960464477539062e-07
+   },
+   "rq1_fov90": {
+    "n": 704,
+    "ego_max": 0.0,
+    "slot_exact": 704,
+    "lidar_in_max": 0.8623491525650024,
+    "lidar_in_mean": 0.07149149266082201,
+    "lidar_out_nonzero": 0,
+    "vis_train": 125,
+    "vis_adapter": 125,
+    "bins_filled": 9,
+    "obs_min": -1.7697960138320923,
+    "obs_max": 1.8557778596878052,
+    "full_max": 0.0,
+    "slot_exact_frac": 1.0
+   },
+   "reference160": {
+    "n": 704,
+    "ego_max": 0.0,
+    "slot_exact": 652,
+    "lidar_in_max": 0.5950092077255249,
+    "lidar_in_mean": 0.0010862338113665478,
+    "lidar_out_nonzero": 0,
+    "vis_train": 125,
+    "vis_adapter": 150,
+    "bins_filled": 17,
+    "obs_min": -1.9774638414382935,
+    "obs_max": 2.0323050022125244,
+    "full_max": 0.0,
+    "slot_exact_frac": 0.9261363636363636
+   }
+  },
+  "s3_cross_fix_s0": {
+   "full360": {
+    "n": 704,
+    "ego_max": 0.0,
+    "slot_exact": 0,
+    "lidar_in_max": 0.0,
+    "lidar_in_mean": 0.0,
+    "lidar_out_nonzero": 0,
+    "vis_train": 0,
+    "vis_adapter": 0,
+    "bins_filled": 36,
+    "obs_min": -0.9874969124794006,
+    "obs_max": 1.0,
+    "full_max": 1.6093254089355469e-06
+   },
+   "rq1_fov90": {
+    "n": 704,
+    "ego_max": 0.0,
+    "slot_exact": 704,
+    "lidar_in_max": 0.7637230157852173,
+    "lidar_in_mean": 0.07117501881492155,
+    "lidar_out_nonzero": 0,
+    "vis_train": 83,
+    "vis_adapter": 83,
+    "bins_filled": 9,
+    "obs_min": -2.0651724338531494,
+    "obs_max": 1.9685202836990356,
+    "full_max": 0.0,
+    "slot_exact_frac": 1.0
+   },
+   "reference160": {
+    "n": 704,
+    "ego_max": 0.0,
+    "slot_exact": 614,
+    "lidar_in_max": 0.764622151851654,
+    "lidar_in_mean": 0.0017563898890340603,
+    "lidar_out_nonzero": 0,
+    "vis_train": 83,
+    "vis_adapter": 145,
+    "bins_filled": 17,
+    "obs_min": -1.9588884115219116,
+    "obs_max": 1.9685202836990356,
+    "full_max": 0.0,
+    "slot_exact_frac": 0.8721590909090909
+   }
+  }
+ }
+}

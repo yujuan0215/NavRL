@@ -1,0 +1,10 @@
+# RQ1 named sensor variant `rq1_fov90` (research/rq1_active_obs, not a shared default).
+# Same as sensor/reference.yaml except the horizontal fan: 90 deg total, -45..+45 deg
+# inclusive at 10 deg steps (10 azimuths x 4 elevations = 40 beams), which is the
+# camera the RQ1 3D checkpoints (shared_env3d.py, fov_deg=90) were trained with.
+# Note: -45..45 step 10 gives -45, -35, ..., 35, 45 (no 0 deg ray), as in training.
+max_range: 4.0
+horizontal: [-45, 45, 10]
+vertical: [-10, 0, 10, 20]
+condition: opaque
+slots: 5

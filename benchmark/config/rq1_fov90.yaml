@@ -1,0 +1,17 @@
+# RQ1 benchmark variant `rq1_fov90`: benchmark.yaml with sensor=rq1_fov90.
+# Every other group keeps the shared reference values. The shared runner
+# (benchmark/run.py at 384d6bc) only composes `benchmark` and rejects any
+# horizontal grid other than [-80, 80, 10], so this variant is run through
+# research/rq1_active_obs/isaac_bridge/run_rq1.py (see RESULTS.md 7.14).
+defaults:
+  - sensor: rq1_fov90
+  - scenario: reference
+  - simulation: reference
+  - limits: reference
+  - rule: reference
+  - evaluation: reference
+  - information: reference
+  - _self_
+
+protocol: canonical
+method: {}
