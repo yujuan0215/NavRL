@@ -106,7 +106,11 @@ for _n in ("lane_trig", "cross", "canon"):
 # forward depth fan incl. movers + ray-qualified slots, no 360 deg static LiDAR), so checkpoints transfer to Isaac
 for _n in ("lane_trig", "cross", "canon"):
     for _fov, _tag in ((160.0, "s3p"), (90.0, "s3p90")):
-        CONDITIONS[f"{_tag}_{_n}"] = dict(CONDITIONS[f"s3z_{_n}"], fov=_fov, sensor="shared")
+        # free head: head-unlock curriculum. With only a heading-fixed forward fan, free-head runs collapsed into
+        # hovering (batch 3D-B v2 first attempt: 5/5 at 160 deg, 0 success after 400 iters) while fixed-head runs
+        # reached 98%. The yaw-rate command is scaled 0 -> 1 between iterations 100 and 200 (the drone first learns
+        # to fly with the head locked, then may learn to turn it); same 400-iteration budget as _fix.
+        CONDITIONS[f"{_tag}_{_n}"] = dict(CONDITIONS[f"s3z_{_n}"], fov=_fov, sensor="shared", head_unlock=(100, 200))
         CONDITIONS[f"{_tag}_{_n}_fix"] = dict(CONDITIONS[f"s3z_{_n}_fix"], fov=_fov, sensor="shared")
 SHARED_KEYS = ("corner", "transparent", "time_cost", "r_peek", "yaw_fixed", "vmax", "o_speed", "wmax", "no_look",
                "pbrs", "prox_mode", "corner_mode", "p_corner", "trig_dist", "trig_delay", "r_coll", "no_side",
@@ -170,6 +174,9 @@ def train(args):
     done_prev = torch.ones(B, dtype=torch.bool, device=dev)
     t0 = time.time()
     for it in range(args.iters):
+        if cfg.get("head_unlock"):                          # curriculum: scale the yaw-rate command 0 -> 1
+            a0, a1 = cfg["head_unlock"]
+            env.w_scale = min(max((it - a0) / max(a1 - a0, 1), 0.0), 1.0)
         h0 = h.clone()
         bo = torch.zeros(T, B, env.obs_dim, device=dev)
         bf = torch.zeros(T, B, dtype=torch.bool, device=dev)

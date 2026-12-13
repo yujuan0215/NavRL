@@ -147,6 +147,7 @@ class SharedWarehouseEnv3D:
         self.t = torch.zeros(B, dtype=torch.long, device=dev)
         self.prev_dist = torch.zeros(B, device=dev); self.prev_act = torch.zeros(B, 4, device=dev)
         self.act_dim = 4
+        self.w_scale = 1.0                                       # yaw-rate scale (train.py head_unlock curriculum)
         self.obs_dim = 10 + (self.n_cam if sensor == "shared" else self.n_lidar) + 8 * K
         self.reset(torch.ones(B, dtype=torch.bool, device=dev))
 
@@ -328,7 +329,7 @@ class SharedWarehouseEnv3D:
         corridor = (self.z_lo, self.z_hi) != (BOUNDS[2], BOUNDS[3])
         if corridor:                                                     # altitude-hold command filter
             vz = alt_filter(self.pos[:, 2:3], vz, self.z_lo, self.z_hi, self.vzmax)
-        wcmd = a[:, 3] * self.wmax
+        wcmd = a[:, 3] * self.wmax * self.w_scale
         p0, o0 = self.pos.clone(), self.o_pos.clone()
         self.vel = torch.cat([self.vel[:, :2] + self.alpha_h * (vh - self.vel[:, :2]),
                               self.vel[:, 2:] + self.alpha_z * (vz - self.vel[:, 2:])], -1)
