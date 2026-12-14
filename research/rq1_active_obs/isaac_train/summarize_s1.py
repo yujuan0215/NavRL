@@ -82,7 +82,7 @@ def run_report(name):
     kinds = [e.get('out_of_bounds_kind') for e in sh_eps if e['out_of_bounds']]
     arr = [e['duration_s'] for e in sh_eps if e['mission_success']]
     h, nl = ev['heldout/normal'], ev['heldout/no_look']
-    j = h['junction']
+    j = h.get('junction') or dict(approaches=0, frac_look_20deg=None, frac_looks_toward_box_side=None)
     return dict(
         name=name, iters=len(env), learned_it=li, hovering=li is None, early_stop=early, train_succ_last50=tail_succ,
         shared_succ=sh['mission_success_rate'], shared_n=len(sh_eps),
