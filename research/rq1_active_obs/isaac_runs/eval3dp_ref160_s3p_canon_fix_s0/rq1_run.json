@@ -1,0 +1,49 @@
+{
+  "label": "eval3dp_ref160_s3p_canon_fix_s0",
+  "argv": [
+    "/workspace/rq1/run_rq1.py",
+    "eval",
+    "--config",
+    "benchmark",
+    "--scenario",
+    "warehouse_single",
+    "--method",
+    "rq1_adapter:create",
+    "--override",
+    "method.checkpoint=/inputs/runs_3d/s3p_canon_fix_s0/policy.pt",
+    "--output-dir",
+    "/outputs/eval3dp_ref160_s3p_canon_fix_s0",
+    "--shutdown-mode",
+    "fast",
+    "--label",
+    "eval3dp_ref160_s3p_canon_fix_s0"
+  ],
+  "config": "benchmark",
+  "scenario": "warehouse_single",
+  "mode": "eval",
+  "sensor_horizontal": [
+    -80,
+    80,
+    10
+  ],
+  "variant": "shared reference sensor (160 deg)",
+  "checkpoint_sensor": "shared",
+  "checkpoint_fov": 160.0,
+  "checkpoint_z_bounds": [
+    0.9,
+    1.5
+  ],
+  "zero_shot_transfer": false,
+  "transfer_gaps": [
+    "dynamics: trained on first-order velocity lag (tau 0.4 s / 0.3 s), run on Hummingbird + Lee at 62 Hz",
+    "surfaces: trained depth sees floor (z=0 plane) + shelf boxes + mover cubes; Isaac depth sees the warehouse meshes / height field (small offsets, see interface test)"
+  ],
+  "shared_commit": "384d6bcc4863e8d7c192d4ba9691f5e553488fbc",
+  "research_commit": "868448fd818b08cda8f4e3c040bf1ee59a9575b7",
+  "checkpoint": "/inputs/runs_3d/s3p_canon_fix_s0/policy.pt",
+  "checkpoint_sha256": "d444617ef3173829f80282debbaa7a6a209ca5f12e5f2c824c33d6acbea95836",
+  "adapter_sha256": "a1d0e37d6ebb33545bbfbedf846b852d66e9453e22a1c28a493b9229752e28a3",
+  "launcher_sha256": "9a8c7311efc22ed8357db040512f8b58bb0b609562841ddf4dfd906136d0b3a5",
+  "shared_run_py_sha256": "ed9ea29a11dc12436111fbf74970ba1ca84c1003f01b1b8106328eee3408941d",
+  "diagnostics": "evaluator-side clearance and trajectories from simulator truth; not given to the policy"
+}
