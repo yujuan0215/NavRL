@@ -1,0 +1,5 @@
+# Shared scripted boxes (no change): 0.44 x 0.44 x 0.44 m cubes, scenario/reference.yaml motion.
+name: shared
+height: 0.44
+center_z: null      # null: keep scenario.center z (1.2)
+amplitude_z: null   # null: keep scenario.amplitude z (0.1)

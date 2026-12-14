@@ -1,0 +1,6 @@
+# Shared action interface (fixed-head control arm): [vx, vy, vz] in the world frame, limited by
+# limits/reference.yaml (horizontal norm <= 1.3038, vertical +-0.45). No yaw command: the Lee
+# controller holds the current yaw, exactly as benchmark/mission_runner.py does.
+name: shared
+act_dim: 3
+yaw_rate_max: null

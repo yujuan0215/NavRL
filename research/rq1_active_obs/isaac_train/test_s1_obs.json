@@ -1,0 +1,37 @@
+{
+  "box_hits_vs_box_distances": {
+    "max_abs": 0.0,
+    "inf_pattern_equal": true,
+    "n_finite": 385
+  },
+  "visible_surfaces_batched_vs_shared": {
+    "max_abs": {
+      "0.44": 0.0,
+      "1.2": 0.0,
+      "2.4": 0.0
+    },
+    "n_valid_slots": {
+      "0.44": 112,
+      "1.2": 138,
+      "2.4": 138
+    }
+  },
+  "pack_vs_3dB_adapter": {
+    "max_abs": 2.384185791015625e-07,
+    "dims_field_ok": true,
+    "obs_dim": 133
+  },
+  "no_look_filter": {
+    "ok": true,
+    "kept": 68,
+    "visible": 138
+  },
+  "segment_enters_sphere_vs_mission": {
+    "mismatches": 0,
+    "n": 20000,
+    "n_inside": 1965
+  },
+  "motion_state_batched_vs_layout": {
+    "max_abs": 0.0
+  }
+}

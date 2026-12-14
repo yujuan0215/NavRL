@@ -1,0 +1,133 @@
+"""Batched evaluation of RQ1 S1 checkpoints in Isaac Sim (run through run_train.sh, checkpoints under /inputs).
+
+  eval --checkpoint /inputs/<run>/<cond>_s<seed>/policy.pt [--seeds shared,heldout] [--no-look-too]
+
+One environment per (seed, condition), deterministic mean action, GRU reset at the episode start, no auto-reset.
+The action variant and box height come from the checkpoint cfg. Seeds: shared = 10000-10011 (the benchmark's
+evaluation seeds), heldout = 20000-20199; training seeds start at 1e8 (s1_env.TRAIN_SEED_STRIDE), so both sets
+are outside training. --no-look-too adds a copy of every seed with the no_look counterfactual (slots outside
++-80 deg of the goal direction removed; depth unchanged).
+Writes episodes.json (one row per episode) and summary.json (per seed set and condition).
+"""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import train_s1   # noqa: E402  (puts the shared benchmark on sys.path)
+
+SEED_SETS = {'shared': list(range(10000, 10012)), 'heldout': list(range(20000, 20200))}
+
+
+def parse():
+    p = argparse.ArgumentParser()
+    p.add_argument('mode', choices=['eval'])
+    p.add_argument('--checkpoint', required=True)
+    p.add_argument('--seeds', default='shared,heldout')
+    p.add_argument('--no-look-too', action='store_true')
+    p.add_argument('--output-dir', type=Path, required=True)
+    p.add_argument('--label', default='')
+    return p.parse_args()
+
+
+def summarize(rows):
+    n = len(rows)
+    mean = lambda xs: sum(xs) / len(xs) if xs else None
+    succ = [r for r in rows if r['outcome'] == 'success']
+    out = dict(n=n, success=len(succ) / n)
+    for k in ('shelf', 'box', 'oob', 'timeout'):
+        out[k] = sum(r['outcome'] == k for r in rows) / n
+    out.update(arrival_s=mean([r['time_s'] for r in succ]), path_m=mean([r['path_m'] for r in succ]),
+               min_static_mean=mean([r['min_static_m'] for r in rows]), min_static_min=min(r['min_static_m'] for r in rows),
+               min_dynamic_mean=mean([r['min_dynamic_m'] for r in rows]),
+               min_dynamic_min=min(r['min_dynamic_m'] for r in rows),
+               mid_z=mean([r['mid_z'] for r in rows if r['mid_z'] is not None]),
+               max_z=max(r['max_z'] for r in rows), max_z_mean=mean([r['max_z'] for r in rows]),
+               frac_mid_above_box=mean([r['frac_mid_above_box'] for r in rows if r['frac_mid_above_box'] is not None]),
+               mean_abs_yaw=mean([r['mean_abs_yaw'] for r in rows]))
+    return out
+
+
+def main():
+    args = parse()
+    import torch
+
+    ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
+    cc = ckpt['cfg']
+    targs = SimpleNamespace(action=cc['action'], obsheight=cc['obsheight'], num_envs=0, seed=0,
+                            output_dir=args.output_dir)
+    config, scenario = train_s1.compose(targs)
+    from omegaconf import OmegaConf
+    from isaacsim import SimulationApp
+
+    seeds, sets = [], []
+    for name in args.seeds.split(','):
+        seeds += SEED_SETS[name]
+        sets += [name] * len(SEED_SETS[name])
+    conds = ['normal'] * len(seeds)
+    if args.no_look_too:
+        seeds, sets, conds = seeds * 2, sets * 2, conds + ['no_look'] * len(seeds)
+    targs.num_envs = len(seeds)
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+    OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
+    meta = dict(label=args.label, argv=sys.argv, checkpoint=args.checkpoint,
+                checkpoint_sha256=train_s1.sha256(args.checkpoint), checkpoint_cfg=cc, cond=ckpt.get('cond'),
+                seeds=args.seeds, no_look_too=args.no_look_too, policy='deterministic mean action',
+                shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
+                research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
+                files_sha256={p.name: train_s1.sha256(p) for p in sorted(HERE.glob('*.py'))})
+    (args.output_dir / 'rq1_eval.json').write_text(json.dumps(meta, indent=2))
+    app = SimulationApp({'headless': True, 'width': 640, 'height': 480, 'fast_shutdown': True})
+    try:
+        train_s1.shared_run.prepare_reference_imports(config)
+        dev = 'cuda'
+        no_look = torch.tensor([c == 'no_look' for c in conds], device=dev)
+        env = train_s1.build_env(targs, config, scenario, seeds=seeds, reset_on_done=False, no_look=no_look)
+        assert env.obs_dim == ckpt['obs_dim'] and env.act_dim == ckpt['act_dim'], 'checkpoint / env mismatch'
+        Policy, _ = train_s1.load_trainer(HERE / 'train.py', {}, None)
+        pol = Policy(ckpt['obs_dim'], act_dim=ckpt['act_dim'], recurrent=cc.get('recurrent', True)).to(dev)
+        pol.load_state_dict(ckpt['state'], strict=True)
+        pol.eval()
+        N = env.num_envs
+        h = pol.init_h(N, dev)
+        first = torch.ones(N, dtype=torch.bool, device=dev)
+        with torch.no_grad():
+            for _ in range(env.max_decisions + 2):
+                mu, _, h = pol.step(env.obs, h, first)
+                first = torch.zeros_like(first)
+                env.decision_step(mu)
+                if bool(env.finished.all()):
+                    break
+        if not bool(env.finished.all()):
+            bad = (~env.finished).nonzero().squeeze(-1).tolist()
+            dump = [dict(env=i, seed=seeds[i], cond=conds[i], tick=int(env.tick[i]), dec=int(env.dec[i]),
+                         state=env.state[i, 0, :13].tolist()) for i in bad[:20]]
+            (args.output_dir / 'unfinished.json').write_text(json.dumps(dict(n=len(bad), first=dump), indent=1))
+            raise RuntimeError(f'{len(bad)} episodes did not end; see unfinished.json')
+        rows = sorted((dict(r, set=sets[r['env']], cond=conds[r['env']]) for r in env.records), key=lambda r: r['env'])
+        assert [r['env'] for r in rows] == list(range(N)) and all(r['seed'] == seeds[r['env']] for r in rows)
+        (args.output_dir / 'episodes.json').write_text(json.dumps(rows, indent=1))
+        summary = {}
+        for s in dict.fromkeys(sets):
+            for c in dict.fromkeys(conds):
+                sel = [r for r in rows if r['set'] == s and r['cond'] == c]
+                if sel:
+                    summary[f'{s}/{c}'] = summarize(sel)
+        (args.output_dir / 'summary.json').write_text(json.dumps(summary, indent=2))
+        print(json.dumps(summary), flush=True)
+        print('RQ1_EVAL_COMPLETE', flush=True)
+        app.close(skip_cleanup=True)
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
+
+
+if __name__ == '__main__':
+    main()

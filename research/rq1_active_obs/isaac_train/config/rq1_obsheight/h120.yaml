@@ -1,0 +1,7 @@
+# Named variant rq1_obsheight, h = 1.2: 0.44 x 0.44 x 1.2 m boxes (footprint unchanged), shared
+# centres and motion (z 1.2 +- 0.1, so the box spans 0.5-1.9 m at its centre position).
+# Collision (padded by scenario.padding), sensing and the packet's dims field use this size.
+name: rq1_obsheight
+height: 1.2
+center_z: null
+amplitude_z: null

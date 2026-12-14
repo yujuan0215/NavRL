@@ -1,0 +1,7 @@
+# Named variant rq1_obsheight, h = 2.4: 0.44 x 0.44 x 2.4 m columns from the floor to 2.4 m
+# (centre z 1.2, no vertical motion), so they block the whole flyable band 0.35-2.2 m.
+# Horizontal motion is the shared one. Collision, sensing and the packet's dims use this size.
+name: rq1_obsheight
+height: 2.4
+center_z: 1.2
+amplitude_z: 0.0

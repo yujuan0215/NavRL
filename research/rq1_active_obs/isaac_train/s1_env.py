@@ -1,0 +1,388 @@
+"""RQ1 S1 (warehouse_single) environment for training in Isaac Sim, with the named variants rq1_yaw and rq1_obsheight.
+
+`RQ1S1Env` subclasses the shared `WarehouseEnv` (feat/shared-benchmark 384d6bc, exported unmodified) and keeps its
+scene, Hummingbird, terrain, shelf boxes and ray caster. Differences, all research-side:
+
+* N parallel environments. All drones share one world (as in NavRL); cross-env collisions are filtered by the
+  cloner. Each environment has its own five scripted boxes: kinematic cuboids spawned in the template env and
+  cloned, so a drone can only touch its own boxes. Box motion is the shared `layout.motion_state` formula with per-env
+  phase / frequency. Each episode draws them with the shared rule (`WarehouseEnv.set_scenario` applied to the
+  episode's seed); training seeds come from a recorded range that excludes every evaluation seed.
+* Mission rules of `shared_env.SharedEnv` / `mission.Mission` for warehouse_single, vectorised and checked every
+  physics tick: start B01 (-6.5, 0, 1.2) with identity attitude, success = the tick's segment enters the 0.4 m
+  sphere around S01 (service duration 0) without a safety failure; failures = swept segment vs shelves padded by
+  0.20 m, swept relative segment vs boxes padded by 0.20 m (box size from rq1_obsheight), bounds; time limit
+  25.806 s (1600 ticks at 62 Hz).
+* Packet: `SharedEnv._compute_state_and_obs` with per-env boxes and box dims (depth fan from the shared ray caster,
+  which follows yaw via `sensor.rotate_yaw`; boxes intersected analytically; `visible_surfaces` ranking).
+* Control: one decision every DECISION_TICKS = 6 physics ticks (10.3 Hz). The velocity command is limited with the
+  shared `controllers.limit_velocity` and tracked by the shared Lee controller every tick. rq1_yaw: the yaw-rate
+  command is integrated every tick into Lee's target_yaw. Shared action (fixed head): no target_yaw, Lee holds
+  the current yaw (as mission_runner).
+* Observation (actor and critic): `pack_observation(packet)` only. Reward: simulator truth (allowed), mirroring
+  shared_env3d.SharedWarehouseEnv3D.step (see `RewardCfg`); no altitude corridor, no alt_filter.
+"""
+import math
+from dataclasses import dataclass, asdict
+
+import torch
+
+from controllers import limit_velocity
+from layout import segment_box
+from s1_obs import (DECISION_TICKS, SLOTS, CRUISE_Z, EVAL_SEED_SETS, TRAIN_SEED_STRIDE, wrap, yaw_of, obs_dim,
+                    box_hits, visible_surfaces_batched, pack_observation, segment_enters_sphere,
+                    motion_state_batched)
+from warehouse_env import WarehouseEnv
+import reference_env
+
+
+@dataclass
+class RewardCfg:
+    """shared_env3d.SharedWarehouseEnv3D.step with the 3D-B settings (time_cost 0.03, r_coll 10, prox_mode speed)."""
+    time_cost: float = 0.03
+    r_success: float = 10.0
+    r_coll: float = 10.0
+    shelf_margin: float = 0.45      # - shelf_w * relu(shelf_margin - static clearance)
+    shelf_w: float = 0.5
+    prox_w: float = 0.2             # - prox_w * sum relu(1 - (d - pad)) * min(|v| / vmax, 1)
+    r_alt: float = 0.02             # - r_alt * (z - 1.2)^2
+    yaw_w: float = 0.01             # - yaw_w * a3^2 (rq1_yaw only)
+    smooth_w: float = 0.01          # - smooth_w * |a - a_prev|^2
+
+
+def box_geometry(config):
+    """(center (K,3), amplitude (K,3), dims (K,3)) as nested lists, from scenario + rq1_obsheight."""
+    sc, var = config.scenario, config.rq1_obsheight
+    center = [list(map(float, row)) for row in sc.center]
+    amplitude = [list(map(float, row)) for row in sc.amplitude]
+    for k in range(len(center)):
+        if var.center_z is not None:
+            center[k][2] = float(var.center_z)
+        if var.amplitude_z is not None:
+            amplitude[k][2] = float(var.amplitude_z)
+    dims = [[float(sc.box_width), float(sc.box_width), float(var.height)] for _ in center]
+    return center, amplitude, dims
+
+
+class _ScenarioDraw:
+    """Minimal stand-in so the shared WarehouseEnv.set_scenario computes phase / frequencies for one seed."""
+
+    def __init__(self, cfg, device, count):
+        self.cfg, self.device, self._count = cfg, device, count
+
+    def _scripted_count(self):
+        return self._count
+
+    def _scripted_values(self, values):
+        return values
+
+    def update_motion_state(self):
+        self.dyn_obs_state = torch.zeros(self._count, 3, device=self.device)
+
+    def write_motion(self):
+        pass
+
+    def draw(self, seed):
+        WarehouseEnv.set_scenario(self, int(seed))
+        return self.phase.clone(), self.frequencies.clone()
+
+
+# ---------------------------------------------------------------------------------------------- environment
+class RQ1S1Env(WarehouseEnv):
+    def __init__(self, cfg, config, scenario, *, seeds=None, seed_base=None, reset_on_done=True, no_look=False,
+                 reward=None):
+        """seeds: fixed list, one per env (evaluation, reset_on_done False; the torchrl env metaclass swallows an `auto_reset` keyword); seed_base: training seed stream."""
+        self.bench_config, self.mission_scenario = config, scenario
+        self._geometry = box_geometry(config)
+        self.yaw_variant = config.rq1_action.name == 'rq1_yaw'
+        self.act_dim = int(config.rq1_action.act_dim)
+        self.wmax = float(config.rq1_action.yaw_rate_max) if self.yaw_variant else 0.0
+        self.vmax, self.vzmax = float(config.limits.horizontal), float(config.limits.vertical)
+        self.reward_cfg = reward or RewardCfg()
+        self.reset_on_done, self.no_look = reset_on_done, no_look
+        super().__init__(cfg)
+        from omni_drones.controllers import LeePositionController
+
+        dev, N, K = self.device, self.num_envs, self._box_count
+        self.lee = LeePositionController(9.81, self.drone.params).to(dev)
+        self.start = torch.tensor(scenario.bases[0], device=dev, dtype=torch.float32)
+        self.goal = torch.tensor(scenario.stations[0], device=dev, dtype=torch.float32)
+        self.radius = float(config.evaluation.tolerance)
+        self.pad = float(config.scenario.padding)
+        self.bounds = [float(b) for b in config.scenario.bounds]
+        self.t_max = float(scenario.max_episode_time_s)
+        self.max_decisions = math.ceil(round(self.t_max / self.dt) / DECISION_TICKS)
+        self.n_rays = self.lidar_hbeams * self.lidar_vbeams
+        self.obs_dim = obs_dim(self.n_rays)
+        self.w_scale = 1.0
+        self.drawer = _ScenarioDraw(cfg, dev, K)
+        if seeds is not None:
+            assert len(seeds) == N, 'one evaluation seed per environment'
+            self.seed_queue = [int(s) for s in seeds]
+        else:
+            assert seed_base is not None
+            self.seed_queue = None
+            self.seed_next = int(seed_base)
+            self.seed_base = int(seed_base)
+            for rng in EVAL_SEED_SETS:
+                assert self.seed_base > rng[-1], 'training seeds must not overlap evaluation seeds'
+        z = lambda *s, **kw: torch.zeros(*s, device=dev, **kw)
+        self.box_phase, self.box_freq = z(N, K), z(N, K)
+        self.box_pos, self.box_vel = z(N, K, 3), z(N, K, 3)
+        self._box_state = z(K, N, 13)
+        self._box_state[..., 3] = 1.
+        self.tick, self.dec, self.ep_seed = z(N, dtype=torch.long), z(N, dtype=torch.long), z(N, dtype=torch.long)
+        self.target_yaw, self.prev_dist = z(N), z(N)
+        self.prev_act = z(N, self.act_dim)
+        self.finished = z(N, dtype=torch.bool)          # evaluation: episode over, env idle
+        self.acc = {k: z(N) for k in ('mid_z', 'mid_n', 'max_z', 'abs_yaw', 'n', 'above', 'path', 'min_static',
+                                      'min_dyn')}
+        self.records = []
+        self.reset_envs(torch.arange(N, device=dev))
+        self.obs = self.observe()
+
+    # ---- scene
+    def _design_scene(self):
+        import isaaclab.sim as sim
+        from isaaclab.assets import RigidObject, RigidObjectCfg
+
+        self.cfg.env.scene = self._scene_layout()
+        self.cfg.env_dyn.num_obstacles = 0
+        reference_env.NavigationEnv._design_scene(self)          # terrain (shelves), Hummingbird, lights
+        center, amplitude, dims = self._geometry
+        self._box_count = count = len(center)
+        self.cfg.env_dyn.num_obstacles = count
+        self.box_center = torch.tensor(center, device=self.device)
+        self.box_amp = torch.tensor(amplitude, device=self.device)
+        self.box_dims = torch.tensor(dims, device=self.device)
+        self.dyn_obs_size = self.box_dims.clone()               # what the packet's dims field reports
+        self.dyn_obs_list = []
+        for i in range(count):
+            cfg = RigidObjectCfg(prim_path=f'/World/envs/env_.*/RQ1Box_{i}',
+                spawn=sim.CuboidCfg(size=tuple(dims[i]),
+                    rigid_props=sim.RigidBodyPropertiesCfg(disable_gravity=True, kinematic_enabled=True),
+                    collision_props=sim.CollisionPropertiesCfg(collision_enabled=True),
+                    mass_props=sim.MassPropertiesCfg(mass=1.),
+                    visual_material=sim.PreviewSurfaceCfg(diffuse_color=(.9, .25, .12))),
+                init_state=RigidObjectCfg.InitialStateCfg(pos=(float(i - 2), 3., center[i][2])))
+            self.dyn_obs_list.append(RigidObject(cfg=cfg))
+        return ['/World/ground']                                 # per-env boxes are cloned, not global
+
+    def _write_boxes(self):
+        self._box_state[..., :3] = self.box_pos.transpose(0, 1)
+        for i, obj in enumerate(self.dyn_obs_list):
+            obj.write_root_state_to_sim(self._box_state[i])
+            obj.write_data_to_sim()
+            obj.update(self.dt)
+
+    def _move_boxes(self):
+        elapsed = (self.tick.float() * self.dt)[:, None]
+        self.box_pos, self.box_vel = motion_state_batched(self.box_center, self.box_amp, self.box_phase, self.box_freq, elapsed)
+
+    # ---- reset
+    def _next_seed(self, i):
+        if self.seed_queue is not None:
+            return self.seed_queue[i]
+        s = self.seed_next
+        self.seed_next += 1
+        return s
+
+    def reset_envs(self, ids):
+        from isaacsim.core.simulation_manager import SimulationManager
+
+        if len(ids) == 0:
+            return
+        for i in ids.tolist():
+            seed = self._next_seed(i)
+            self.ep_seed[i] = seed
+            self.box_phase[i], self.box_freq[i] = self.drawer.draw(seed)
+        n = len(ids)
+        self.tick[ids] = 0
+        self.dec[ids] = 0
+        self.target_yaw[ids] = 0.
+        self.prev_act[ids] = 0.
+        for v in self.acc.values():
+            v[ids] = 0.
+        self.acc['min_static'][ids] = torch.inf
+        self.acc['min_dyn'][ids] = torch.inf
+        self.drone._reset_idx(ids, False)
+        pos = self.start.expand(n, 1, 3).clone()
+        quat = torch.zeros(n, 1, 4, device=self.device)
+        quat[..., 0] = 1.
+        self.drone.set_world_poses(pos, quat, ids)
+        self.drone.set_velocities(self.init_vels[ids], ids)
+        self.lidar.reset(ids)
+        self._move_boxes()
+        self._write_boxes()
+        view = SimulationManager.get_physics_sim_view()
+        if view is not None:
+            view.flush()
+        self.state = self.drone.get_state(env_frame=False)
+        self.prev_dist[ids] = (self.goal - self.start).norm()
+
+    # ---- packet / observation
+    def packet(self):
+        data = self.lidar.data
+        origins, rays, hits = data.pos_w, self.lidar._ray_directions_w, data.ray_hits_w
+        static = (hits - origins[:, None]).norm(dim=-1)
+        dists = box_hits(origins, rays, self.box_pos, self.box_dims)
+        depth, hit, rows, valid = visible_surfaces_batched(origins, static, dists, self.box_pos, self.box_vel,
+                                                           self.box_dims, self.lidar_range, SLOTS)
+        return dict(ego=self.state[:, 0, :13].clone(), depth=depth.reshape(self.num_envs, *self.lidar_resolution),
+                    hit=hit.reshape(self.num_envs, *self.lidar_resolution), dynamic=rows, dynamic_valid=valid)
+
+    def observe(self):
+        self.last_packet = self.packet()
+        return pack_observation(self.last_packet, self.goal, self.vmax, self.vzmax, no_look=self.no_look)
+
+    # ---- truth for reward / scoring
+    def static_clearance(self, pos):
+        q = pos[:, None]
+        shelves = torch.maximum(self._lows - q, q - self._highs).clamp_min(0).norm(dim=-1).amin(-1)
+        bx, by = self.bounds[0], self.bounds[1]
+        walls = torch.minimum(bx - pos[:, 0].abs(), by - pos[:, 1].abs())
+        return torch.minimum(shelves, walls)
+
+    def box_distance(self, pos, boxes):
+        """Centre distance with the extra half-height removed from |dz| (= centre distance for 0.44 m cubes)."""
+        rel = boxes - pos[:, None]
+        extra = (self.box_dims[:, 2] - self.box_dims[:, 0]) / 2
+        dz = (rel[..., 2].abs() - extra).clamp_min(0)
+        return torch.sqrt(rel[..., 0] ** 2 + rel[..., 1] ** 2 + dz ** 2)
+
+    def safety(self, prev, pos, prev_boxes, boxes):
+        shelf = segment_box(prev[:, None], pos[:, None], self._lows - self.pad, self._highs + self.pad).any(-1)
+        start, end = prev[:, None] - prev_boxes, pos[:, None] - boxes
+        ext = (self.box_dims / 2 + self.pad).expand_as(start)
+        box = segment_box(start, end, -ext, ext).any(-1)
+        bx, by, zmin, zmax = self.bounds
+        out = (pos[:, 0].abs() > bx) | (pos[:, 1].abs() > by) | (pos[:, 2] < zmin) | (pos[:, 2] > zmax)
+        return shelf, box, out
+
+    def arrival(self, prev, pos):
+        return segment_enters_sphere(prev, pos, self.goal, self.radius)
+
+    # ---- one decision = DECISION_TICKS physics ticks
+    @torch.no_grad()
+    def decision_step(self, action):
+        N, dev = self.num_envs, self.device
+        a = action.clamp(-1, 1)
+        idle = self.finished
+        cmd = torch.cat([a[:, :2] * self.vmax, a[:, 2:3] * self.vzmax], -1)
+        cmd = limit_velocity(cmd, self.vmax, self.vzmax)
+        cmd = torch.where(idle[:, None], torch.zeros_like(cmd), cmd)
+        w = a[:, 3] * self.wmax * self.w_scale if self.yaw_variant else None
+        z = lambda: torch.zeros(N, dtype=torch.bool, device=dev)
+        done, shelf_c, box_c, oob, success, timeout = z(), z(), z(), z(), z(), z()
+        end_pos, end_vel, end_box = self.state[:, 0, :3].clone(), self.state[:, 0, 7:10].clone(), self.box_pos.clone()
+        end_tick = self.tick.clone()
+        for _ in range(DECISION_TICKS):
+            if w is not None:
+                self.target_yaw = wrap(self.target_yaw + torch.where(idle, 0., w) * self.dt)
+            ego = self.state[..., :13]
+            yaw_target = self.target_yaw[:, None, None] if w is not None else None
+            motors = self.lee(ego, target_vel=cmd[:, None], target_yaw=yaw_target)
+            self.drone.apply_action(motors)
+            self.sim.step(render=False)
+            self.tick += 1
+            prev, prev_boxes = ego[:, 0, :3].clone(), self.box_pos
+            self._move_boxes()
+            self._write_boxes()
+            self.lidar.update(self.dt)
+            self.state = self.drone.get_state(env_frame=False)
+            pos = self.state[:, 0, :3]
+            sh, bo, ou = self.safety(prev, pos, prev_boxes, self.box_pos)
+            fail = sh | bo | ou
+            arrive = self.arrival(prev, pos) & ~fail
+            late = (self.tick.float() * self.dt >= self.t_max - 1e-12) & ~fail & ~arrive
+            new = (fail | arrive | late) & ~done & ~idle
+            shelf_c |= sh & new; box_c |= bo & new; oob |= ou & new
+            success |= arrive & new; timeout |= late & new
+            end_pos = torch.where(new[:, None], pos, end_pos)
+            end_vel = torch.where(new[:, None], self.state[:, 0, 7:10], end_vel)
+            end_box = torch.where(new[:, None, None], self.box_pos, end_box)
+            end_tick = torch.where(new, self.tick, end_tick)
+            # evaluator metrics (run_rq1.py definitions): unpadded shelves / boxes, drone centre; path length
+            track = ~done & ~idle | new
+            acc = self.acc
+            acc['path'] += torch.where(track, (pos - prev).norm(dim=-1), 0.)
+            q = pos[:, None]
+            stat = torch.maximum(self._lows - q, q - self._highs).clamp_min(0).norm(dim=-1).amin(-1)
+            dyn = ((q - self.box_pos).abs() - self.box_dims / 2).clamp_min(0).norm(dim=-1).amin(-1)
+            acc['min_static'] = torch.where(track, torch.minimum(acc['min_static'], stat), acc['min_static'])
+            acc['min_dyn'] = torch.where(track, torch.minimum(acc['min_dyn'], dyn), acc['min_dyn'])
+            done |= new
+        live = ~done
+        end_pos = torch.where(live[:, None], self.state[:, 0, :3], end_pos)
+        end_vel = torch.where(live[:, None], self.state[:, 0, 7:10], end_vel)
+        end_box = torch.where(live[:, None, None], self.box_pos, end_box)
+        end_tick = torch.where(live, self.tick, end_tick)
+        self.dec += (~idle).long()
+
+        # reward (simulator truth), shared_env3d.SharedWarehouseEnv3D.step
+        rc = self.reward_cfg
+        collision = shelf_c | box_c | oob
+        dist = (self.goal - end_pos).norm(dim=-1)
+        reward = (self.prev_dist - dist) - rc.time_cost
+        reward = reward - rc.shelf_w * torch.relu(rc.shelf_margin - self.static_clearance(end_pos))
+        remaining = (self.max_decisions - self.dec).clamp(min=0).float()
+        reward = reward + rc.r_success * success.float() - (rc.r_coll + rc.time_cost * remaining) * collision.float()
+        d_box = self.box_distance(end_pos, end_box)
+        box_pad = self.box_dims[:, 0] / 2 + self.pad
+        speed = (end_vel.norm(dim=-1) / self.vmax).clamp(max=1.0)
+        reward = reward - rc.prox_w * torch.relu(1.0 - (d_box - box_pad)).sum(-1) * speed
+        reward = reward - rc.r_alt * (end_pos[:, 2] - CRUISE_Z) ** 2
+        if self.yaw_variant:
+            reward = reward - rc.yaw_w * a[:, 3] ** 2
+        reward = reward - rc.smooth_w * ((a - self.prev_act) ** 2).sum(-1)
+        reward = torch.where(idle, torch.zeros_like(reward), reward)
+        self.prev_dist, self.prev_act = dist, a
+
+        # diagnostics (evaluator side): altitude, heading
+        yaw = yaw_of(self.state[:, 0, 3:7])
+        zc = end_pos[:, 2]
+        mid = (end_pos[:, 0].abs() < 5.0) & ~idle
+        top = (self.box_center[:, 2] + self.box_amp[:, 2].abs() + self.box_dims[:, 2] / 2 + self.pad).max()
+        acc = self.acc
+        acc['mid_z'] += torch.where(mid, zc, 0.); acc['mid_n'] += mid.float()
+        acc['above'] += (mid & (zc > top)).float()
+        acc['max_z'] = torch.where(idle, acc['max_z'], torch.maximum(acc['max_z'], zc))
+        acc['abs_yaw'] += torch.where(idle, 0., yaw.abs()); acc['n'] += (~idle).float()
+
+        info = dict(success=success, collision=collision, shelf=shelf_c, box=box_c, oob=oob, timeout=timeout)
+        ended = done.nonzero().squeeze(-1)
+        if len(ended):
+            self._record(ended, info, end_tick, end_pos)
+        if self.reset_on_done:
+            self.reset_envs(ended)
+        else:
+            self.finished |= done
+        self.obs = self.observe()
+        return self.obs, reward, done, info
+
+    def _record(self, ids, info, end_tick, end_pos):
+        cols = {k: v[ids].tolist() for k, v in info.items()}
+        acc = {k: v[ids].tolist() for k, v in self.acc.items()}
+        seeds, ticks = self.ep_seed[ids].tolist(), end_tick[ids].tolist()
+        slots = ids.tolist()
+        final = end_pos[ids].tolist()
+        for j in range(len(ids)):
+            outcome = next((k for k in ('success', 'shelf', 'box', 'oob', 'timeout') if cols[k][j]), None)
+            self.records.append(dict(
+                env=slots[j], seed=seeds[j], outcome=outcome, ticks=ticks[j], time_s=ticks[j] * self.dt,
+                mid_z=acc['mid_z'][j] / acc['mid_n'][j] if acc['mid_n'][j] else None,
+                frac_mid_above_box=acc['above'][j] / acc['mid_n'][j] if acc['mid_n'][j] else None,
+                max_z=acc['max_z'][j], mean_abs_yaw=acc['abs_yaw'][j] / max(acc['n'][j], 1.0),
+                path_m=acc['path'][j], min_static_m=acc['min_static'][j], min_dynamic_m=acc['min_dyn'][j],
+                final=[round(c, 3) for c in final[j]]))
+
+    def describe(self):
+        return dict(num_envs=self.num_envs, dt=self.dt, decision_ticks=DECISION_TICKS,
+                    decision_hz=1.0 / (DECISION_TICKS * self.dt), max_decisions=self.max_decisions,
+                    obs_dim=self.obs_dim, act_dim=self.act_dim, n_rays=self.n_rays,
+                    action=self.bench_config.rq1_action.name, yaw_rate_max=self.wmax,
+                    obsheight=self.bench_config.rq1_obsheight.name, box_dims=self.box_dims.tolist(),
+                    box_center=self.box_center.tolist(), box_amplitude=self.box_amp.tolist(),
+                    reward=asdict(self.reward_cfg), no_look=self.no_look, start=self.start.tolist(),
+                    goal=self.goal.tolist(), tolerance=self.radius, padding=self.pad, bounds=self.bounds,
+                    max_episode_time_s=self.t_max)

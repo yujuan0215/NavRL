@@ -1,0 +1,350 @@
+"""In-container launcher for RQ1 S1 training in Isaac Sim (see run_train.sh).
+
+  smoke  : interface checks on a few envs (yaw-following rays, per-env boxes, packet parity with the shared
+           sensor.visible_surfaces, decision timing, flight response) -> smoke.json
+  bench  : throughput at --num-envs: env-only decisions/s with random actions, then train.py's recurrent PPO
+           for --bench-train-seconds -> bench.json (+ the partial training log)
+  train  : train.py's recurrent PPO (Policy GRU 256, train()), compiled from train.py's own source, on RQ1S1Env;
+           --time-limit stops a run early (the last checkpoint every --save-every iterations is kept)
+
+PPO hyperparameters are train.py's argparse defaults (lr 3e-4, gamma 0.99, lambda 0.95, clip 0.2, vf 0.5,
+ent 0.01, 4 epochs, 4 minibatches), horizon 64; rq1_yaw runs use head_unlock (100, 200).
+"""
+import argparse
+import ast
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(os.environ.get('NAVRL_SHARED_ROOT', '/workspace/NavRL')).resolve()
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT / 'benchmark'), str(HERE)]
+
+import run as shared_run          # noqa: E402  (shared benchmark/run.py, unmodified)
+
+PPO = dict(lr=3e-4, gamma=0.99, lam=0.95, clip=0.2, vf=0.5, ent=0.01, epochs=4, minibatches=4)
+HEAD_UNLOCK = (100, 200)
+
+
+class Deadline(Exception):
+    pass
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def parse():
+    p = argparse.ArgumentParser()
+    p.add_argument('mode', choices=['smoke', 'bench', 'train'])
+    p.add_argument('--action', choices=['rq1_yaw', 'shared'], default='rq1_yaw')
+    p.add_argument('--obsheight', choices=['h044', 'h120', 'h240'], default='h044')
+    p.add_argument('--num-envs', type=int, default=256)
+    p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--iters', type=int, default=400)
+    p.add_argument('--horizon', type=int, default=64)
+    p.add_argument('--save-every', type=int, default=50)
+    p.add_argument('--time-limit', type=float, default=0.0, help='seconds of training before stopping (0: none)')
+    p.add_argument('--bench-env-seconds', type=float, default=40.0)
+    p.add_argument('--bench-train-seconds', type=float, default=80.0)
+    p.add_argument('--output-dir', type=Path, required=True)
+    p.add_argument('--label', default='')
+    return p.parse_args()
+
+
+def compose(args):
+    from hydra import compose as hydra_compose, initialize_config_dir
+    from omegaconf import OmegaConf
+    from scenario import resolve
+
+    with initialize_config_dir(config_dir=str(ROOT / 'benchmark/config'), version_base=None):
+        config = hydra_compose(config_name='rq1_s1', overrides=[
+            'scenario=warehouse_single', f'rq1_action={args.action}', f'rq1_obsheight={args.obsheight}'])
+    OmegaConf.set_struct(config, True)
+    OmegaConf.set_struct(config.method, False)
+    scenario = resolve(config)            # shared check: canonical scenario geometry and trajectories
+    # shared mission checks (benchmark/run.py main), unchanged
+    ref = lambda group: OmegaConf.load(ROOT / f'benchmark/config/{group}/reference.yaml')
+    if (config.limits != ref('limits') or config.simulation.frequency != ref('simulation').frequency
+            or config.sensor != ref('sensor')):
+        raise SystemExit('S1 training uses the canonical limits, timestep and reference sensor')
+    if config.protocol != 'canonical' or config.sensor.condition != 'opaque':
+        raise SystemExit('S1 training uses canonical opaque observations')
+    if scenario.num_controlled_uavs != 1 or len(scenario.stations) != 1 or scenario.layout != 'warehouse':
+        raise SystemExit('S1 is warehouse_single')
+    return config, scenario
+
+
+def load_trainer(train_py, conditions, make_env):
+    """train.Policy and train.train() compiled from train.py's source (train.py imports research modules whose
+    names clash with the shared benchmark's warehouse_env / shared_env, so it cannot be imported here)."""
+    import torch
+    import torch.nn as nn
+
+    tree = ast.parse(Path(train_py).read_text())
+    nodes = [n for n in tree.body if (isinstance(n, ast.ClassDef) and n.name == 'Policy')
+             or (isinstance(n, ast.FunctionDef) and n.name == 'train')]
+    assert len(nodes) == 2
+    ns = dict(torch=torch, nn=nn, json=json, os=os, time=time, CONDITIONS=conditions, make_env=make_env)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(train_py), 'exec'), ns)
+    return ns['Policy'], ns['train']
+
+
+class VecEnv:
+    """The interface train.train() uses (observe / step / obs_dim / act_dim / w_scale) + per-iteration env log."""
+
+    def __init__(self, env, log_path, horizon, deadline=None):
+        self.env, self.horizon, self.deadline = env, horizon, deadline
+        self.obs_dim, self.act_dim = env.obs_dim, env.act_dim
+        self.log = open(log_path, 'a') if log_path else None
+        self.n = 0
+        self.t_window = time.time()
+        self.t0 = time.time()
+
+    @property
+    def w_scale(self):
+        return self.env.w_scale
+
+    @w_scale.setter
+    def w_scale(self, value):
+        self.env.w_scale = value
+
+    def observe(self):
+        return self.env.obs
+
+    def step(self, action):
+        out = self.env.decision_step(action)
+        self.n += 1
+        if self.n % self.horizon == 0:
+            self.flush()
+        if self.deadline is not None and time.time() > self.deadline:
+            raise Deadline()
+        return out
+
+    def flush(self):
+        recs, self.env.records = self.env.records, []
+        now = time.time()
+        n = len(recs)
+        frac = lambda k: sum(r['outcome'] == k for r in recs) / n if n else None
+        mean = lambda xs: sum(xs) / len(xs) if xs else None
+        succ = [r['time_s'] for r in recs if r['outcome'] == 'success']
+        rec = dict(it=self.n // self.horizon - 1, episodes=n, succ=frac('success'), coll_shelf=frac('shelf'),
+                   coll_box=frac('box'), oob=frac('oob'), timeout=frac('timeout'), arrival_s=mean(succ),
+                   mid_z=mean([r['mid_z'] for r in recs if r['mid_z'] is not None]),
+                   max_z=mean([r['max_z'] for r in recs]),
+                   frac_mid_above_box=mean([r['frac_mid_above_box'] for r in recs if r['frac_mid_above_box'] is not None]),
+                   mean_abs_yaw=mean([r['mean_abs_yaw'] for r in recs]), w_scale=self.env.w_scale,
+                   decisions_per_s=self.horizon * self.env.num_envs / max(now - self.t_window, 1e-9),
+                   wall=now - self.t0, seed_next=getattr(self.env, 'seed_next', None))
+        self.t_window = now
+        if self.log:
+            self.log.write(json.dumps(rec) + '\n')
+            self.log.flush()
+        return rec
+
+
+def cond_name(args):
+    return f"s1_{'yaw' if args.action == 'rq1_yaw' else 'fix'}_{args.obsheight}"
+
+
+def build_env(args, config, scenario, **kw):
+    from omegaconf import OmegaConf
+    import torch
+    from s1_env import RQ1S1Env, TRAIN_SEED_STRIDE
+
+    cfg = shared_run.navrl_runtime_config(SimpleNamespace(gui=False), config)
+    cfg.env.num_envs = args.num_envs
+    cfg.env.max_episode_length = math.ceil(scenario.max_episode_time_s * config.simulation.frequency)
+    if 'seeds' not in kw:
+        kw['seed_base'] = (args.seed + 1) * TRAIN_SEED_STRIDE
+    env = RQ1S1Env(cfg, config, scenario, **kw)
+    OmegaConf.save(cfg, args.output_dir / 'resolved.yaml', resolve=True)
+    torch.cuda.synchronize()
+    return env
+
+
+def checkpoint_cfg(env, args):
+    d = env.describe()
+    return dict(env='isaac_s1', recurrent=True, sensor='packet11', fov=160.0, obs_dim=env.obs_dim,
+                act_dim=env.act_dim, action=args.action, obsheight=args.obsheight, box_dims=d['box_dims'],
+                box_center=d['box_center'], box_amplitude=d['box_amplitude'], decision_ticks=d['decision_ticks'],
+                yaw_rate_max=d['yaw_rate_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
+                head_unlock=list(HEAD_UNLOCK) if args.action == 'rq1_yaw' else None)
+
+
+def train_args(args, out):
+    return SimpleNamespace(cond=cond_name(args), seed=args.seed, device='cuda', num_envs=args.num_envs,
+                           horizon=args.horizon, iters=args.iters, save_every=args.save_every, out=str(out), **PPO)
+
+
+# ---------------------------------------------------------------------------------------------- modes
+def smoke(args, config, scenario):
+    import torch
+    from sensor import visible_surfaces, rotate_yaw, pattern
+    from s1_env import box_hits, visible_surfaces_batched, yaw_of, wrap, DECISION_TICKS
+
+    report = {}
+    env = build_env(args, config, scenario)
+    N, dev = env.num_envs, env.device
+    report['describe'] = env.describe()
+    obs = env.obs
+    report['obs_shape'] = list(obs.shape)
+    report['obs_finite'] = bool(obs.isfinite().all())
+    # (1) per-env boxes: different scenarios, physical prims at the analytic poses
+    report['episode_seeds'] = env.ep_seed.tolist()
+    report['box_pos_env_spread_m'] = float((env.box_pos - env.box_pos[:1]).norm(dim=-1).max())
+    phys = torch.stack([obj.data.root_pos_w for obj in env.dyn_obs_list], 1)      # (N, K, 3)
+    report['physical_box_vs_analytic_max_m'] = float((phys - env.box_pos).norm(dim=-1).max())
+    report['n_box_prims'] = [int(obj.num_instances) for obj in env.dyn_obs_list]
+    # (2) packet parity: batched sensing vs the shared visible_surfaces, env by env
+    data = env.lidar.data
+    origins, rays, hits = data.pos_w, env.lidar._ray_directions_w, data.ray_hits_w
+    static = (hits - origins[:, None]).norm(dim=-1)
+    dists = box_hits(origins, rays, env.box_pos, env.box_dims)
+    mine = visible_surfaces_batched(origins, static, dists, env.box_pos, env.box_vel, env.box_dims, env.lidar_range, 5)
+    worst = 0.0
+    for i in range(N):
+        ref = visible_surfaces(origins[i:i + 1], static[i:i + 1], dists[i:i + 1], env.box_pos[i], env.box_vel[i],
+                               env.box_dims, env.lidar_range, 'opaque', 5)
+        for a, b in zip(mine, ref):
+            worst = max(worst, float((a[i:i + 1].float() - b.float()).abs().max()))
+    report['packet_vs_shared_visible_surfaces_max_abs'] = worst
+    # (3) rays follow yaw; (4) flight response; per action variant
+    yaw_cmd = 1.0 if env.yaw_variant else 0.0
+    a = torch.zeros(N, env.act_dim, device=dev)
+    a[:, 0] = 1.0
+    if env.yaw_variant:
+        a[:, 3] = yaw_cmd
+    rows, tick0 = [], int(env.tick[0])
+    for k in range(20):
+        env.decision_step(a)
+        st = env.state[0, 0]
+        rows.append(dict(dec=k + 1, tick=int(env.tick[0]), x=float(st[0]), z=float(st[2]), vx=float(st[7]),
+                         yaw=float(yaw_of(st[3:7])), target_yaw=float(env.target_yaw[0])))
+    report['decision_ticks'] = [r['tick'] for r in rows[:4]]
+    report['flight'] = rows
+    _, dirs = pattern(config.sensor, dev)
+    want = rotate_yaw(dirs[None].expand(N, -1, -1), env.state[:, 0, 3:7])
+    _ = env.lidar.data
+    report['ray_dirs_vs_rotate_yaw_max'] = float((env.lidar._ray_directions_w - want).abs().max())
+    first = env.lidar._ray_directions_w[0, 0]
+    report['first_ray_azimuth_minus_yaw_deg'] = math.degrees(float(wrap(torch.atan2(first[1], first[0]) - yaw_of(env.state[0, 0, 3:7]))))
+    report['finished_records'] = env.records[:4]
+    (args.output_dir / 'smoke.json').write_text(json.dumps(report, indent=2))
+    print(json.dumps({k: v for k, v in report.items() if k not in ('flight', 'describe')}), flush=True)
+
+
+def bench(args, config, scenario):
+    import torch
+
+    env = build_env(args, config, scenario)
+    torch.cuda.reset_peak_memory_stats()
+    a = lambda: torch.rand(env.num_envs, env.act_dim, device=env.device) * 2 - 1
+    for _ in range(10):
+        env.decision_step(a())
+    torch.cuda.synchronize()
+    t0, steps = time.time(), 0
+    while time.time() - t0 < args.bench_env_seconds:
+        env.decision_step(a())
+        steps += 1
+    torch.cuda.synchronize()
+    env_rate = steps * env.num_envs / (time.time() - t0)
+    out = args.output_dir / 'bench_train'
+    vec = VecEnv(env, None, args.horizon, deadline=time.time() + args.bench_train_seconds)
+    conds = {cond_name(args): checkpoint_cfg(env, args)}
+    _, train = load_trainer(HERE / 'train.py', conds, lambda *a_, **k_: vec)
+    targs = train_args(args, out)
+    targs.save_every = 0
+    t1 = time.time()
+    try:
+        train(targs)
+    except Deadline:
+        pass
+    log = [json.loads(line) for line in open(out / f'{targs.cond}_s{args.seed}' / 'log.jsonl')]
+    walls = [r['wall'] for r in log]
+    per_iter = [b - a_ for a_, b in zip(walls, walls[1:])]
+    sec_iter = sum(per_iter) / len(per_iter) if per_iter else (walls[0] if walls else None)
+    result = dict(num_envs=env.num_envs, env_only_decisions_per_s=env_rate, env_only_decisions=steps * env.num_envs,
+                  train_iters_done=len(log), train_sec_per_iter=sec_iter,
+                  train_decisions_per_s=args.horizon * env.num_envs / sec_iter if sec_iter else None,
+                  est_run_hours_400_iters=400 * sec_iter / 3600 if sec_iter else None,
+                  torch_max_allocated_gb=torch.cuda.max_memory_allocated() / 2 ** 30,
+                  torch_max_reserved_gb=torch.cuda.max_memory_reserved() / 2 ** 30,
+                  train_log=log, train_wall_s=time.time() - t1)
+    (args.output_dir / 'bench.json').write_text(json.dumps(result, indent=2))
+    print(json.dumps({k: v for k, v in result.items() if k != 'train_log'}), flush=True)
+
+
+def train_mode(args, config, scenario):
+    import torch
+
+    env = build_env(args, config, scenario)
+    cond = cond_name(args)
+    run_dir = args.output_dir / f'{cond}_s{args.seed}'
+    run_dir.mkdir(parents=True, exist_ok=True)
+    deadline = time.time() + args.time_limit if args.time_limit > 0 else None
+    vec = VecEnv(env, run_dir / 'env_log.jsonl', args.horizon, deadline=deadline)
+    conds = {cond: checkpoint_cfg(env, args)}
+    _, train = load_trainer(HERE / 'train.py', conds, lambda *a_, **k_: vec)
+    meta = json.loads((args.output_dir / 'rq1_train.json').read_text())
+    meta.update(cond=cond, checkpoint_cfg=conds[cond], ppo=dict(PPO, horizon=args.horizon, iters=args.iters,
+                num_envs=args.num_envs, seed=args.seed, save_every=args.save_every), time_limit_s=args.time_limit)
+    (args.output_dir / 'rq1_train.json').write_text(json.dumps(meta, indent=2))
+    stopped = False
+    t0 = time.time()
+    try:
+        train(train_args(args, args.output_dir))
+    except Deadline:
+        stopped = True
+    meta.update(stopped_at_time_limit=stopped, train_wall_s=time.time() - t0,
+                train_seeds_used=[getattr(env, 'seed_base', None), env.seed_next - 1],
+                torch_max_allocated_gb=torch.cuda.max_memory_allocated() / 2 ** 30)
+    (args.output_dir / 'rq1_train.json').write_text(json.dumps(meta, indent=2))
+    print(json.dumps(dict(cond=cond, stopped_at_time_limit=stopped, train_wall_s=meta['train_wall_s'])), flush=True)
+
+
+def main():
+    args = parse()
+    config, scenario = compose(args)
+    import torch
+    from omegaconf import OmegaConf
+    from isaacsim import SimulationApp
+
+    assert torch.cuda.is_available()
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+    OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
+    provenance = dict(label=args.label, argv=sys.argv, mode=args.mode, action=args.action, obsheight=args.obsheight,
+                      num_envs=args.num_envs, seed=args.seed,
+                      shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
+                      research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
+                      research_dirty=os.environ.get('RQ1_RESEARCH_DIRTY'),
+                      files_sha256={p.name: sha256(p) for p in sorted(HERE.glob('*.py'))},
+                      shared_run_py_sha256=sha256(ROOT / 'benchmark/run.py'),
+                      observation='actor and critic: pack_observation(shared packet) only; reward uses simulator truth')
+    (args.output_dir / 'rq1_train.json').write_text(json.dumps(provenance, indent=2))
+    app = SimulationApp({'headless': True, 'width': 640, 'height': 480, 'fast_shutdown': True})
+    try:
+        import isaaclab
+        runtime = dict(gpu=torch.cuda.get_device_name(), torch=torch.__version__, isaaclab=isaaclab.__version__,
+                       isaacsim=shared_run.isaacsim_version())
+        print(json.dumps(runtime), flush=True)
+        shared_run.prepare_reference_imports(config)
+        shared_run.record_actuator(runtime, SimpleNamespace(checkpoint=None))
+        (args.output_dir / 'runtime.json').write_text(json.dumps(runtime, indent=2))
+        dict(smoke=smoke, bench=bench, train=train_mode)[args.mode](args, config, scenario)
+        print('RQ1_TRAIN_COMPLETE', flush=True)
+        app.close(skip_cleanup=True)
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
+
+
+if __name__ == '__main__':
+    main()
