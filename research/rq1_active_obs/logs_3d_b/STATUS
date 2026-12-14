@@ -2,3 +2,9 @@
 2026-12-13 21:29:58 rule baselines done
 2026-12-13 21:29:58 batch 3D-B start (38 runs, PAR=4)
 2026-12-13 22:32:38 STOPPED by assistant at 1 h check: s3p_lane_trig (free head) s0-s4 succ 0 / coll ~0.01 through 400 it (hover); s3p_lane_trig_fix s0-s2 succ ~0.99; in progress at stop: s3p_lane_trig_fix_s3/s4 (it ~55), s3p90_lane_trig_s0/s1 (it ~53)
+2026-12-14 00:12:41 hover runs s3p_lane_trig_s0-4 moved to runs_3d_b_v2a (pre head_unlock)
+2026-12-14 00:12:52 rule baselines kept
+2026-12-14 00:12:52 batch 3D-B start (35 runs to train, PAR=4)
+2026-12-14 04:18:35 batch 3D-B training done
+2026-12-14 04:20:20 batch 3D-B eval done
+2026-12-14 04:21:53 ALLDONE

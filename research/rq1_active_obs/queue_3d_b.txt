@@ -3,9 +3,6 @@ train.py s3p_lane_trig 1 runs_3d_b
 train.py s3p_lane_trig 2 runs_3d_b
 train.py s3p_lane_trig 3 runs_3d_b
 train.py s3p_lane_trig 4 runs_3d_b
-train.py s3p_lane_trig_fix 0 runs_3d_b
-train.py s3p_lane_trig_fix 1 runs_3d_b
-train.py s3p_lane_trig_fix 2 runs_3d_b
 train.py s3p_lane_trig_fix 3 runs_3d_b
 train.py s3p_lane_trig_fix 4 runs_3d_b
 train.py s3p90_lane_trig 0 runs_3d_b
