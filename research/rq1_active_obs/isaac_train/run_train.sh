@@ -3,8 +3,8 @@
 #
 #   bash run_train.sh NAME SCRIPT MODE [args...]
 #     NAME    output directory under research/rq1_active_obs/isaac_train/runs/ (must not exist)
-#     SCRIPT  train_s1.py | eval_s1.py
-#     MODE    train_s1.py: smoke | bench | train ; eval_s1.py: see its docstring
+#     SCRIPT  train_s1.py | eval_s1.py | run_s1_shared.py
+#     MODE    train_s1.py: smoke | bench | check | train ; eval_s1.py, run_s1_shared.py: eval
 #   e.g. bash run_train.sh bench_n256 train_s1.py bench --num-envs 256
 #
 # Shared code: `git archive` of the pinned feat/shared-benchmark commit (never a working tree) plus the new
@@ -25,7 +25,7 @@ INPUTS=${RQ1_INPUTS:-$OUT_ROOT}                 # checkpoints for eval_s1.py, mo
 STAGE_ROOT=${RQ1_STAGE:-${TMPDIR:-/tmp}/rq1-stage-$(id -un)}
 TIMEOUT=${RQ1_TIMEOUT:-36000}
 
-[[ "$SCRIPT" == train_s1.py || "$SCRIPT" == eval_s1.py ]] || { echo "unknown script $SCRIPT" >&2; exit 1; }
+[[ "$SCRIPT" == train_s1.py || "$SCRIPT" == eval_s1.py || "$SCRIPT" == run_s1_shared.py ]] || { echo "unknown script $SCRIPT" >&2; exit 1; }
 [[ ! -e "$OUT_ROOT/$NAME" ]] || { echo "$OUT_ROOT/$NAME exists; choose a fresh name" >&2; exit 1; }
 [[ "$(git -C "$LAB" -c safe.directory='*' rev-parse HEAD)" == 37ddf626871758333d6ed89cf64ad702aef127d0 ]] || { echo 'unexpected Isaac Lab commit' >&2; exit 1; }
 

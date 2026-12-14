@@ -1,7 +1,10 @@
 # Named variant rq1_yaw: [vx, vy, vz, yaw_rate]. Velocities as in the shared interface
 # (limits/reference.yaml). yaw_rate in [-yaw_rate_max, yaw_rate_max] rad/s is integrated every
 # physics tick into target_yaw, which is passed to the Lee controller (target_yaw starts at 0,
-# the base heading). The depth fan already rotates with yaw (sensor.rotate_yaw).
+# the base heading). After every update target_yaw is clamped to the measured yaw +- yaw_lead_max
+# (difference wrapped to [-pi, pi] first), so the target cannot run ahead of the airframe.
+# The depth fan already rotates with yaw (sensor.rotate_yaw).
 name: rq1_yaw
 act_dim: 4
 yaw_rate_max: 0.8
+yaw_lead_max: 0.3

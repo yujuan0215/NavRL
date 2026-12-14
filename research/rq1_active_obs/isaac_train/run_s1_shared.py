@@ -1,0 +1,183 @@
+"""The 12 shared seeds of an RQ1 S1 checkpoint through the shared mission runner (benchmark/mission_runner.py).
+
+  (via run_train.sh) run_s1_shared.py eval --checkpoint /inputs/<run>/<cond>_s<seed>/policy.pt
+
+Runs the unmodified shared run_missions (warehouse_single, seeds 10000-10011, evaluation config) with
+--method s1_adapter:create. Research-side differences, declared in rq1_shared_eval.json:
+1. rq1_obsheight h100 / h240: shared_env.SharedEnv is replaced by s1_shared_env.RQ1S1SharedEnv for this process
+   (box size in spawn, sensing, packet dims and safety); h044 runs the unmodified SharedEnv.
+2. rq1_yaw: mission_runner._step also passes the adapter's target_yaw to the Lee controller (the shared runner
+   passes none, so Lee holds the current yaw); fixed-head checkpoints use the unmodified _step.
+3. Evaluator-side diagnostics from simulator truth, never given to the policy: per-tick trajectory, minimum
+   clearance to unpadded shelves / boxes (box dims), mid-section altitude, band fractions, heading.
+"""
+import argparse
+import gzip
+import json
+import math
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import train_s1   # noqa: E402  (puts the shared benchmark on sys.path)
+
+
+def parse():
+    p = argparse.ArgumentParser()
+    p.add_argument('mode', choices=['eval'])
+    p.add_argument('--checkpoint', required=True)
+    p.add_argument('--output-dir', type=Path, required=True)
+    p.add_argument('--label', default='')
+    return p.parse_args()
+
+
+def install(config, ckpt_cfg, output_dir):
+    import torch
+    from tensordict import TensorDict
+    import mission_runner
+    import shared_env
+    import s1_adapter
+
+    if ckpt_cfg['obsheight'] != 'h044':
+        from s1_shared_env import RQ1S1SharedEnv
+        shared_env.SharedEnv = RQ1S1SharedEnv
+    env_cls = shared_env.SharedEnv
+    if ckpt_cfg['action'] == 'rq1_yaw':
+        def _step(env, flight, ego, velocities):
+            target = s1_adapter.TARGET_YAW[0].reshape(1, 1, 1).to(ego.device)
+            motors = flight(ego, target_vel=velocities, target_yaw=target)
+            return env.step(TensorDict({'agents': {'action': motors}}, env.batch_size))['next']
+        mission_runner._step = _step
+
+    from s1_env import box_geometry
+    center, amplitude, dims = (torch.tensor(v) for v in box_geometry(config))
+    pad = float(config.scenario.padding)
+    band = (float((center[:, 2] - amplitude[:, 2].abs() - dims[:, 2] / 2 - pad).min()),
+            float((center[:, 2] + amplitude[:, 2].abs() + dims[:, 2] / 2 + pad).max()))
+    orig_reset, orig_done = env_cls._reset_idx, env_cls._compute_reward_and_done
+
+    def record(env, pos, quat, vel, tick):
+        q = pos[None]
+        static = float(torch.maximum(env._lows - q, q - env._highs).clamp_min(0).norm(dim=-1).amin())
+        size = env.dyn_obs_size.to(pos.device)
+        dynamic = float(((q - env.dyn_obs_state[:, :3]).abs() - size / 2).clamp_min(0).norm(dim=-1).amin())
+        w, x, y, z = quat.tolist()
+        yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+        tr = env._s1
+        tr['min_static'] = min(tr['min_static'], static)
+        tr['min_dynamic'] = min(tr['min_dynamic'], dynamic)
+        tgt = s1_adapter.TARGET_YAW[0]
+        tr['rows'].append([tick, *[round(c, 4) for c in pos.tolist()], *[round(c, 3) for c in vel.tolist()],
+                           round(yaw, 4), None if tgt is None else round(float(tgt), 4), round(static, 3),
+                           round(dynamic, 3), *[round(c, 3) for c in env.dyn_obs_state[:2, 1].tolist()]])
+
+    def reset_idx(self, env_ids):
+        orig_reset(self, env_ids)
+        self._s1 = dict(min_static=math.inf, min_dynamic=math.inf, rows=[])
+        if hasattr(self, '_lows'):
+            p = self.previous_pose[0]
+            quat = p.new_tensor([1., 0., 0., 0.])
+            record(self, p, quat, p.new_zeros(3), 0)
+
+    def compute_reward_and_done(self):
+        out = orig_done(self)
+        if hasattr(self, '_s1'):
+            st = self.root_state[0, 0]
+            record(self, st[:3], st[3:7], st[7:10], int(self.progress_buf.item()))
+        return out
+
+    env_cls._reset_idx = reset_idx
+    env_cls._compute_reward_and_done = compute_reward_and_done
+    orig_episode = mission_runner._episode
+
+    def episode(args_, config_, env, flight, policy, ep, td):
+        s1_adapter.EPISODE_LOGS.clear()
+        row = orig_episode(args_, config_, env, flight, policy, ep, td)
+        tr = env._s1
+        rows = tr['rows']
+        mid = [r[3] for r in rows if abs(r[1]) < 5.0]
+        final = rows[-1]
+        kind = None
+        if row['out_of_bounds']:
+            kind = 'ceiling' if final[3] > 2.2 else 'floor' if final[3] < 0.35 else 'side'
+        row.update(minimum_static_clearance_m=tr['min_static'], minimum_dynamic_clearance_m=tr['min_dynamic'],
+                   final_position=final[1:4], out_of_bounds_kind=kind,
+                   altitude=dict(mean_mid=sum(mid) / len(mid) if mid else None, max=max(r[3] for r in rows),
+                                 frac_mid_above_box=sum(z > band[1] for z in mid) / len(mid) if mid else None,
+                                 frac_mid_below_box=sum(z < band[0] for z in mid) / len(mid) if mid else None),
+                   mean_abs_yaw=sum(abs(r[7]) for r in rows) / len(rows),
+                   decisions=len(s1_adapter.EPISODE_LOGS[-1]['decision_ticks']) if s1_adapter.EPISODE_LOGS else None)
+        tdir = output_dir / 'trajectories'
+        tdir.mkdir(exist_ok=True)
+        with gzip.open(tdir / f"seed_{ep['seed']}.json.gz", 'wt') as fh:
+            json.dump(dict(columns=['tick', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'target_yaw', 'static_clear',
+                                    'dynamic_clear', 'box0_y', 'box1_y'], rows=rows), fh)
+        return row
+
+    mission_runner._episode = episode
+    return band, env_cls.__name__
+
+
+def main():
+    args = parse()
+    import torch
+
+    ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
+    cc = ckpt['cfg']
+    targs = SimpleNamespace(action=cc['action'], obsheight=cc['obsheight'], num_envs=1, seed=0,
+                            output_dir=args.output_dir)
+    config, scenario = train_s1.compose(targs)
+    from omegaconf import OmegaConf
+    from isaacsim import SimulationApp
+
+    if scenario.station_service_durations_s is None:
+        raise SystemExit('supply scenario.station_service_durations_s')
+    config.method.checkpoint = args.checkpoint
+    config.method.physics_hz = float(config.simulation.frequency)
+    config.method.vmax = float(config.limits.horizontal)
+    config.method.vzmax = float(config.limits.vertical)
+    args.output_dir.mkdir(parents=True, exist_ok=False)
+    OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
+    meta = dict(label=args.label, argv=sys.argv, checkpoint=args.checkpoint,
+                checkpoint_sha256=train_s1.sha256(args.checkpoint), checkpoint_cfg=cc, cond=ckpt.get('cond'),
+                runner='benchmark/mission_runner.run_missions (shared, 384d6bc)', method='s1_adapter:create',
+                env_replaced=cc['obsheight'] != 'h044', step_passes_target_yaw=cc['action'] == 'rq1_yaw',
+                shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'), research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
+                files_sha256={p.name: train_s1.sha256(p) for p in sorted(HERE.glob('*.py'))})
+    (args.output_dir / 'rq1_shared_eval.json').write_text(json.dumps(meta, indent=2))
+    app = SimulationApp({'headless': True, 'width': 960, 'height': 720, 'fast_shutdown': True})
+    try:
+        import isaaclab
+        import warp
+        import torchrl
+        import tensordict
+        runtime = dict(gpu=torch.cuda.get_device_name(), python=sys.version, torch=torch.__version__,
+                       cuda=torch.version.cuda, torchrl=torchrl.__version__, tensordict=tensordict.__version__,
+                       warp=warp.__version__, isaaclab=isaaclab.__version__,
+                       isaacsim=train_s1.shared_run.isaacsim_version(), shutdown_mode='fast')
+        train_s1.shared_run.prepare_reference_imports(config)
+        from mission_runner import run_missions
+        rargs = SimpleNamespace(mode='eval', method='s1_adapter:create', allocator=None, output_dir=args.output_dir,
+                                repo_root=train_s1.ROOT, checkpoint=None, verify_peer_contact=False, gui=False,
+                                scenario='warehouse_single')
+        cfg = train_s1.shared_run.navrl_runtime_config(rargs, config)
+        train_s1.shared_run.record_actuator(runtime, rargs)
+        band, env_name = install(config, cc, args.output_dir)
+        meta.update(box_collision_band=band, env_class=env_name)
+        (args.output_dir / 'rq1_shared_eval.json').write_text(json.dumps(meta, indent=2))
+        run_missions(rargs, cfg, config, None, runtime, scenario)
+        print('NAVRL_RUN_COMPLETE', flush=True)
+        app.close(skip_cleanup=True)
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
+
+
+if __name__ == '__main__':
+    main()

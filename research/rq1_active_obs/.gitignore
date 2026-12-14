@@ -1,3 +1,7 @@
 # model checkpoints are large (~336 MB); keep only training curves (log.jsonl)
 *.pt
 __pycache__/
+# Isaac S1 training outputs (checkpoints, logs, evaluations) stay on the machine
+isaac_train/runs/
+isaac_train/runs_prelim/
+isaac_train/runs_incomplete/

@@ -97,6 +97,10 @@ class RQ1S1Env(WarehouseEnv):
         self.yaw_variant = config.rq1_action.name == 'rq1_yaw'
         self.act_dim = int(config.rq1_action.act_dim)
         self.wmax = float(config.rq1_action.yaw_rate_max) if self.yaw_variant else 0.0
+        lead = config.rq1_action.get('yaw_lead_max') if self.yaw_variant else None
+        self.yaw_lead = None if lead is None else float(lead)
+        self.tick_log = None        # list -> per-tick (x, y, z, yaw, target_yaw, vx) for checks
+        self.traj_log = None        # list -> per-decision (x, y, z, yaw, box0 y, box1 y, active) for evaluation
         self.vmax, self.vzmax = float(config.limits.horizontal), float(config.limits.vertical)
         self.reward_cfg = reward or RewardCfg()
         self.reset_on_done, self.no_look = reset_on_done, no_look
@@ -135,8 +139,10 @@ class RQ1S1Env(WarehouseEnv):
         self.target_yaw, self.prev_dist = z(N), z(N)
         self.prev_act = z(N, self.act_dim)
         self.finished = z(N, dtype=torch.bool)          # evaluation: episode over, env idle
-        self.acc = {k: z(N) for k in ('mid_z', 'mid_n', 'max_z', 'abs_yaw', 'n', 'above', 'path', 'min_static',
-                                      'min_dyn')}
+        self.acc = {k: z(N) for k in ('mid_z', 'mid_n', 'max_z', 'abs_yaw', 'n', 'above', 'below', 'path',
+                                      'min_static', 'min_dyn')}
+        c, a, h = self.box_center[:, 2], self.box_amp[:, 2].abs(), self.box_dims[:, 2] / 2 + self.pad
+        self.band = (float((c - a - h).min()), float((c + a + h).max()))   # drone-centre box collision band (union)
         self.records = []
         self.reset_envs(torch.arange(N, device=dev))
         self.obs = self.observe()
@@ -274,11 +280,16 @@ class RQ1S1Env(WarehouseEnv):
         w = a[:, 3] * self.wmax * self.w_scale if self.yaw_variant else None
         z = lambda: torch.zeros(N, dtype=torch.bool, device=dev)
         done, shelf_c, box_c, oob, success, timeout = z(), z(), z(), z(), z(), z()
+        ceiling, floor = z(), z()
         end_pos, end_vel, end_box = self.state[:, 0, :3].clone(), self.state[:, 0, 7:10].clone(), self.box_pos.clone()
         end_tick = self.tick.clone()
         for _ in range(DECISION_TICKS):
             if w is not None:
-                self.target_yaw = wrap(self.target_yaw + torch.where(idle, 0., w) * self.dt)
+                target = self.target_yaw + torch.where(idle, 0., w) * self.dt
+                if self.yaw_lead is not None:      # keep the target within measured yaw +- yaw_lead_max
+                    now = yaw_of(self.state[:, 0, 3:7])
+                    target = now + wrap(target - now).clamp(-self.yaw_lead, self.yaw_lead)
+                self.target_yaw = wrap(target)
             ego = self.state[..., :13]
             yaw_target = self.target_yaw[:, None, None] if w is not None else None
             motors = self.lee(ego, target_vel=cmd[:, None], target_yaw=yaw_target)
@@ -297,6 +308,10 @@ class RQ1S1Env(WarehouseEnv):
             late = (self.tick.float() * self.dt >= self.t_max - 1e-12) & ~fail & ~arrive
             new = (fail | arrive | late) & ~done & ~idle
             shelf_c |= sh & new; box_c |= bo & new; oob |= ou & new
+            ceiling |= ou & new & (pos[:, 2] > self.bounds[3]); floor |= ou & new & (pos[:, 2] < self.bounds[2])
+            if self.tick_log is not None:
+                self.tick_log.append(torch.stack([pos[:, 0], pos[:, 1], pos[:, 2], yaw_of(self.state[:, 0, 3:7]),
+                                                  self.target_yaw, self.state[:, 0, 7]], -1).clone())
             success |= arrive & new; timeout |= late & new
             end_pos = torch.where(new[:, None], pos, end_pos)
             end_vel = torch.where(new[:, None], self.state[:, 0, 7:10], end_vel)
@@ -342,14 +357,18 @@ class RQ1S1Env(WarehouseEnv):
         yaw = yaw_of(self.state[:, 0, 3:7])
         zc = end_pos[:, 2]
         mid = (end_pos[:, 0].abs() < 5.0) & ~idle
-        top = (self.box_center[:, 2] + self.box_amp[:, 2].abs() + self.box_dims[:, 2] / 2 + self.pad).max()
         acc = self.acc
         acc['mid_z'] += torch.where(mid, zc, 0.); acc['mid_n'] += mid.float()
-        acc['above'] += (mid & (zc > top)).float()
+        acc['above'] += (mid & (zc > self.band[1])).float()
+        acc['below'] += (mid & (zc < self.band[0])).float()
+        if self.traj_log is not None:
+            self.traj_log.append(torch.stack([end_pos[:, 0], end_pos[:, 1], zc, yaw, end_box[:, 0, 1], end_box[:, 1, 1],
+                                              (~idle).float()], -1).clone())
         acc['max_z'] = torch.where(idle, acc['max_z'], torch.maximum(acc['max_z'], zc))
         acc['abs_yaw'] += torch.where(idle, 0., yaw.abs()); acc['n'] += (~idle).float()
 
-        info = dict(success=success, collision=collision, shelf=shelf_c, box=box_c, oob=oob, timeout=timeout)
+        info = dict(success=success, collision=collision, shelf=shelf_c, box=box_c, oob=oob, timeout=timeout,
+                    ceiling=ceiling, floor=floor)
         ended = done.nonzero().squeeze(-1)
         if len(ended):
             self._record(ended, info, end_tick, end_pos)
@@ -372,6 +391,9 @@ class RQ1S1Env(WarehouseEnv):
                 env=slots[j], seed=seeds[j], outcome=outcome, ticks=ticks[j], time_s=ticks[j] * self.dt,
                 mid_z=acc['mid_z'][j] / acc['mid_n'][j] if acc['mid_n'][j] else None,
                 frac_mid_above_box=acc['above'][j] / acc['mid_n'][j] if acc['mid_n'][j] else None,
+                frac_mid_below_box=acc['below'][j] / acc['mid_n'][j] if acc['mid_n'][j] else None,
+                oob_kind=('ceiling' if cols['ceiling'][j] else 'floor' if cols['floor'][j] else 'side')
+                if outcome == 'oob' else None,
                 max_z=acc['max_z'][j], mean_abs_yaw=acc['abs_yaw'][j] / max(acc['n'][j], 1.0),
                 path_m=acc['path'][j], min_static_m=acc['min_static'][j], min_dynamic_m=acc['min_dyn'][j],
                 final=[round(c, 3) for c in final[j]]))
@@ -383,6 +405,7 @@ class RQ1S1Env(WarehouseEnv):
                     action=self.bench_config.rq1_action.name, yaw_rate_max=self.wmax,
                     obsheight=self.bench_config.rq1_obsheight.name, box_dims=self.box_dims.tolist(),
                     box_center=self.box_center.tolist(), box_amplitude=self.box_amp.tolist(),
-                    reward=asdict(self.reward_cfg), no_look=self.no_look, start=self.start.tolist(),
+                    yaw_lead_max=self.yaw_lead, box_collision_band=self.band,
+                    reward=asdict(self.reward_cfg), no_look=self.no_look if isinstance(self.no_look, bool) else 'mask', start=self.start.tolist(),
                     goal=self.goal.tolist(), tolerance=self.radius, padding=self.pad, bounds=self.bounds,
                     max_episode_time_s=self.t_max)

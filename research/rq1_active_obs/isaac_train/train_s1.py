@@ -4,6 +4,8 @@
            sensor.visible_surfaces, decision timing, flight response) -> smoke.json
   bench  : throughput at --num-envs: env-only decisions/s with random actions, then train.py's recurrent PPO
            for --bench-train-seconds -> bench.json (+ the partial training log)
+  check  : (1) drone-centre box collision band from the env's own safety test, (2) yaw target-vs-actual gap at
+           full yaw rate, (3) altitude hold at --hold-z with a 10 Hz P controller (no training) -> check.json
   train  : train.py's recurrent PPO (Policy GRU 256, train()), compiled from train.py's own source, on RQ1S1Env;
            --time-limit stops a run early (the last checkpoint every --save-every iterations is kept)
 
@@ -41,9 +43,10 @@ def sha256(path):
 
 def parse():
     p = argparse.ArgumentParser()
-    p.add_argument('mode', choices=['smoke', 'bench', 'train'])
+    p.add_argument('mode', choices=['smoke', 'bench', 'train', 'check'])
     p.add_argument('--action', choices=['rq1_yaw', 'shared'], default='rq1_yaw')
-    p.add_argument('--obsheight', choices=['h044', 'h120', 'h240'], default='h044')
+    p.add_argument('--obsheight', choices=['h044', 'h100', 'h240'], default='h044')
+    p.add_argument('--hold-z', type=float, default=2.10, help='check mode: altitude-hold target (m)')
     p.add_argument('--num-envs', type=int, default=256)
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--iters', type=int, default=400)
@@ -173,7 +176,7 @@ def checkpoint_cfg(env, args):
     return dict(env='isaac_s1', recurrent=True, sensor='packet11', fov=160.0, obs_dim=env.obs_dim,
                 act_dim=env.act_dim, action=args.action, obsheight=args.obsheight, box_dims=d['box_dims'],
                 box_center=d['box_center'], box_amplitude=d['box_amplitude'], decision_ticks=d['decision_ticks'],
-                yaw_rate_max=d['yaw_rate_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
+                yaw_rate_max=d['yaw_rate_max'], yaw_lead_max=d['yaw_lead_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
                 head_unlock=list(HEAD_UNLOCK) if args.action == 'rq1_yaw' else None)
 
 
@@ -237,6 +240,108 @@ def smoke(args, config, scenario):
     report['finished_records'] = env.records[:4]
     (args.output_dir / 'smoke.json').write_text(json.dumps(report, indent=2))
     print(json.dumps({k: v for k, v in report.items() if k not in ('flight', 'describe')}), flush=True)
+
+
+def check(args, config, scenario):
+    import torch
+    from s1_env import yaw_of, wrap, DECISION_TICKS
+
+    env = build_env(args, config, scenario, seeds=[30000 + i for i in range(args.num_envs)], reset_on_done=False)
+    N, dev, dt = env.num_envs, env.device, env.dt
+    report = dict(describe=env.describe())
+
+    # (1) collision band: drone at a box's xy, z grid, box centre at the extremes of its vertical motion
+    K = env.box_center.shape[0]
+    zs = torch.arange(0.0, 2.6001, 0.005, device=dev)
+    band = {}
+    for cz_off in (-1.0, 0.0, 1.0):
+        boxes = env.box_center.clone()
+        boxes[:, 2] += cz_off * env.box_amp[:, 2].abs()
+        boxes = boxes.expand(len(zs), K, 3).clone()
+        k = 2
+        pos = torch.stack([boxes[:, k, 0], boxes[:, k, 1], zs], -1)
+        _, hit, _ = env.safety(pos, pos, boxes, boxes)
+        z_hit = zs[hit]
+        band[f'centre_z={float(boxes[0, k, 2]):.2f}'] = [round(float(z_hit.min()), 3), round(float(z_hit.max()), 3)]
+    report['box_collision_band'] = dict(by_centre=band, union=env.band, bounds_z=env.bounds[2:],
+                                        box_dims=env.box_dims[0].tolist(), padding=env.pad)
+
+    def run(actions_fn, n_dec, lead):
+        env.reset_envs(torch.arange(N, device=dev))
+        env.finished[:] = False
+        env.records = []
+        env.obs = env.observe()
+        env.yaw_lead = lead
+        env.tick_log = []
+        for k in range(n_dec):
+            env.decision_step(actions_fn(k))
+        log = torch.stack(env.tick_log)          # (T, N, 6)
+        env.tick_log = None
+        return log
+
+    # (2) yaw gap at full yaw rate (hover, and flying forward), with the clamp and without it
+    yaw_rows = {}
+    for lead in (env.yaw_lead, None):
+        def act(k):
+            a = torch.zeros(N, env.act_dim, device=dev)
+            a[:, 3] = 1.0
+            a[1::2, 0] = 1.0                     # odd envs also fly forward
+            return a
+        log = run(act, 30, lead)                 # 2.9 s: forward envs stay short of the first junction
+        steady = log[int(1.0 / dt):]             # after the first second
+        gap = wrap(steady[..., 4] - steady[..., 3])
+        unwrapped = torch.cumsum(torch.cat([log[:1, :, 3] * 0, wrap(log[1:, :, 3] - log[:-1, :, 3])]), 0)
+        rate = (unwrapped[-1] - unwrapped[int(1.0 / dt)]) / ((len(log) - 1 - int(1.0 / dt)) * dt)
+        yaw_rows['clamp_%s' % lead] = dict(mean_abs_gap_rad=float(gap.abs().mean()), max_abs_gap_rad=float(gap.abs().max()),
+                                           actual_yaw_rate_rad_s=float(rate.mean()),
+                                           actual_yaw_rate_hover=float(rate[0::2].mean()),
+                                           actual_yaw_rate_forward=float(rate[1::2].mean()))
+    report['yaw_full_rate'] = yaw_rows
+
+    # (3) altitude hold at hold_z, 10 Hz P control on the measured z; horizontal / yaw profiles per env
+    hz = args.hold_z
+    profiles = ['forward', 'forward+yaw_sweep', 'stop_go', 'zigzag', 'hover', 'forward+yaw_sweep']
+    def act(k):
+        st = env.state[:, 0]
+        a = torch.zeros(N, env.act_dim, device=dev)
+        a[:, 2] = (2.0 * (hz - st[:, 2]) / env.vzmax).clamp(-1, 1)
+        t = k * DECISION_TICKS * dt
+        go = (st[:, 0] < 5.5).float()
+        for i in range(N):
+            p = profiles[i % len(profiles)]
+            if p.startswith('forward'):
+                a[i, 0] = go[i]
+            if p == 'stop_go':
+                a[i, 0] = go[i] * float(int(t / 2.0) % 2 == 0)
+            if p == 'zigzag':
+                a[i, 0] = 0.7 * go[i]
+                a[i, 1] = 0.3 * (1.0 if int(t / 1.0) % 2 == 0 else -1.0) * go[i]
+            if p.endswith('yaw_sweep') and env.act_dim == 4:
+                a[i, 3] = 1.0 if int(t / 2.0) % 2 == 0 else -1.0
+        return a
+    log = run(act, env.max_decisions, env.yaw_lead)
+    hold = {}
+    for i in range(N):
+        z, x = log[:, i, 2], log[:, i, 0]
+        reached = (z >= hz - 0.02).nonzero()
+        if len(reached) == 0:
+            hold[f'{i}:{profiles[i % len(profiles)]}'] = dict(reached=False)
+            continue
+        t0 = int(reached[0]) + int(0.5 / dt)
+        end = len(z)
+        if profiles[i % len(profiles)] != 'hover':
+            past = (x[t0:] > 5.5).nonzero()
+            end = t0 + int(past[0]) if len(past) else end
+        err = z[t0:end] - hz
+        hold[f'{i}:{profiles[i % len(profiles)]}'] = dict(
+            reached=True, window_s=float((end - t0) * dt), std_m=float(err.std()), max_abs_m=float(err.abs().max()),
+            max_m=float(err.max()), min_m=float(err.min()), mean_m=float(err.mean()),
+            mean_speed=float(log[t0:end, i, 5].abs().mean()))
+    report['altitude_hold'] = dict(target_z=hz, per_env=hold, records=env.records,
+                                   overall_max_abs_m=max(v['max_abs_m'] for v in hold.values() if v['reached']),
+                                   overall_std_m=float(torch.tensor([v['std_m'] for v in hold.values() if v['reached']]).max()))
+    (args.output_dir / 'check.json').write_text(json.dumps(report, indent=2))
+    print(json.dumps({k: v for k, v in report.items() if k != 'describe'}), flush=True)
 
 
 def bench(args, config, scenario):
@@ -336,7 +441,7 @@ def main():
         shared_run.prepare_reference_imports(config)
         shared_run.record_actuator(runtime, SimpleNamespace(checkpoint=None))
         (args.output_dir / 'runtime.json').write_text(json.dumps(runtime, indent=2))
-        dict(smoke=smoke, bench=bench, train=train_mode)[args.mode](args, config, scenario)
+        dict(smoke=smoke, bench=bench, train=train_mode, check=check)[args.mode](args, config, scenario)
         print('RQ1_TRAIN_COMPLETE', flush=True)
         app.close(skip_cleanup=True)
     except BaseException:

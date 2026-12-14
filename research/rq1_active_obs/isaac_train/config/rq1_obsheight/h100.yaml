@@ -1,0 +1,9 @@
+# Named variant rq1_obsheight_h100: 0.44 x 0.44 x 1.0 m boxes (footprint unchanged), shared centres and motion
+# (z 1.2 +- 0.1). Drone-centre collision band (box half-height 0.5 + padding 0.2): [c - 0.7, c + 0.7] with
+# c in [1.1, 1.3], i.e. 0.40-2.00 m over the motion. Above it only the 2.00-2.20 m slit (0.20-0.40 m depending on
+# the box's vertical phase) is left; below it 0.35 m (floor bound) to 0.40-0.60 m. Flying over is possible but
+# risky. Collision, sensing and the packet's dims use this size.
+name: rq1_obsheight
+height: 1.0
+center_z: null
+amplitude_z: null

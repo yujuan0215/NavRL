@@ -1,0 +1,85 @@
+"""RQ1 S1 checkpoints (isaac_train/train_s1.py) as a shared-benchmark local method: --method s1_adapter:create.
+
+Same decision rule as RQ1S1Env: a decision on ticks 0, 6, 12, ... (every DECISION_TICKS = 6 physics ticks),
+observation = s1_obs.pack_observation(packet) with the final goal S01, deterministic mean action clamped to
+[-1, 1], velocity [a0, a1] * vmax, a2 * vzmax (the runner applies the shared limit_velocity), held between
+decisions. rq1_yaw checkpoints: every tick target_yaw += a3 * yaw_rate_max * dt, then clamped to the measured
+yaw +- yaw_lead_max; the runner launcher (run_s1_shared.py) passes TARGET_YAW to the Lee controller. Fixed-head
+checkpoints return only the velocity (the shared interface; Lee holds the current yaw).
+"""
+import os
+from pathlib import Path
+
+import torch
+
+from s1_obs import DECISION_TICKS, pack_observation, wrap, yaw_of
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_GOAL = (6.5, 0.0, 1.2)
+TARGET_YAW = [None]           # read by run_s1_shared.py's _step (single UAV)
+EPISODE_LOGS = []
+
+
+def load_policy(checkpoint, device):
+    from rq1_adapter import load_policy_class
+
+    ckpt = torch.load(checkpoint, map_location=device, weights_only=False)
+    cfg = ckpt['cfg']
+    policy = load_policy_class(HERE / 'train.py')(int(ckpt['obs_dim']), act_dim=int(ckpt['act_dim']),
+                                                  recurrent=cfg.get('recurrent', True)).to(device)
+    policy.load_state_dict(ckpt['state'], strict=True)
+    policy.eval()
+    return policy, ckpt
+
+
+class S1Controller:
+    def __init__(self, config):
+        checkpoint = config.get('checkpoint') or os.environ.get('RQ1_CHECKPOINT')
+        self.device = torch.device(config.get('device', 'cuda'))
+        self.policy, ckpt = load_policy(checkpoint, self.device)
+        cfg = ckpt['cfg']
+        self.cond, self.act_dim = ckpt.get('cond'), int(ckpt['act_dim'])
+        self.decision_ticks = int(cfg.get('decision_ticks', DECISION_TICKS))
+        self.vmax, self.vzmax = float(config['vmax']), float(config['vzmax'])
+        self.wmax = float(cfg.get('yaw_rate_max') or 0.0)
+        self.lead = cfg.get('yaw_lead_max')
+        self.yaw = self.act_dim == 4
+        self.dt = 1.0 / float(config['physics_hz'])
+        self.goal = torch.tensor(config.get('goal', DEFAULT_GOAL), dtype=torch.float32, device=self.device)
+        self.reset(seed=None, map_prior=None)
+
+    def reset(self, *, seed, map_prior):
+        self.h = self.policy.init_h(1, self.device)
+        self.first = torch.ones(1, dtype=torch.bool, device=self.device)
+        self.tick = 0
+        self.target_yaw = torch.zeros((), device=self.device)
+        self.velocity, self.w = None, 0.0
+        self.log = dict(seed=seed, cond=self.cond, decision_ticks=[], target_yaw=[])
+        EPISODE_LOGS.append(self.log)
+        TARGET_YAW[0] = self.target_yaw.clone() if self.yaw else None
+
+    @torch.no_grad()
+    def __call__(self, observation):
+        obs = {k: v.to(self.device) for k, v in observation.items()}
+        if self.tick % self.decision_ticks == 0:
+            packet = {k: obs[k][None] for k in ('ego', 'depth', 'dynamic', 'dynamic_valid')}
+            x = pack_observation(packet, self.goal, self.vmax, self.vzmax)
+            mu, _, self.h = self.policy.step(x, self.h, self.first)
+            self.first = torch.zeros_like(self.first)
+            a = mu[0].clamp(-1, 1)
+            self.velocity = torch.cat([a[:2] * self.vmax, a[2:3] * self.vzmax])
+            self.w = float(a[3]) * self.wmax if self.yaw else 0.0
+            self.log['decision_ticks'].append(self.tick)
+        if self.yaw:
+            target = self.target_yaw + self.w * self.dt
+            if self.lead is not None:
+                now = yaw_of(obs['ego'][3:7].float())
+                target = now + wrap(target - now).clamp(-float(self.lead), float(self.lead))
+            self.target_yaw = wrap(target)
+            TARGET_YAW[0] = self.target_yaw.clone()
+        self.tick += 1
+        return self.velocity.clone()
+
+
+def create(config):
+    return S1Controller(dict(config))

@@ -11,6 +11,7 @@ Writes episodes.json (one row per episode) and summary.json (per seed set and co
 """
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -42,6 +43,8 @@ def summarize(rows):
     out = dict(n=n, success=len(succ) / n)
     for k in ('shelf', 'box', 'oob', 'timeout'):
         out[k] = sum(r['outcome'] == k for r in rows) / n
+    for k in ('ceiling', 'floor', 'side'):
+        out[f'oob_{k}'] = sum(r['oob_kind'] == k for r in rows) / n
     out.update(arrival_s=mean([r['time_s'] for r in succ]), path_m=mean([r['path_m'] for r in succ]),
                min_static_mean=mean([r['min_static_m'] for r in rows]), min_static_min=min(r['min_static_m'] for r in rows),
                min_dynamic_mean=mean([r['min_dynamic_m'] for r in rows]),
@@ -49,7 +52,38 @@ def summarize(rows):
                mid_z=mean([r['mid_z'] for r in rows if r['mid_z'] is not None]),
                max_z=max(r['max_z'] for r in rows), max_z_mean=mean([r['max_z'] for r in rows]),
                frac_mid_above_box=mean([r['frac_mid_above_box'] for r in rows if r['frac_mid_above_box'] is not None]),
+               frac_mid_below_box=mean([r['frac_mid_below_box'] for r in rows if r['frac_mid_below_box'] is not None]),
                mean_abs_yaw=mean([r['mean_abs_yaw'] for r in rows]))
+    looks = [j for r in rows for j in r.get('junctions', [])]
+    if looks:
+        big = [j for j in looks if abs(j['peak_yaw']) >= LOOK_RAD]
+        out['junction'] = dict(approaches=len(looks), frac_look_20deg=len(big) / len(looks),
+                               frac_look_45deg=sum(abs(j['peak_yaw']) >= math.radians(45) for j in looks) / len(looks),
+                               frac_looks_toward_box_side=(sum(j['toward_box'] for j in big) / len(big)) if big else None,
+                               mean_peak_abs_yaw=mean([abs(j['peak_yaw']) for j in looks]))
+    return out
+
+
+LOOK_RAD = math.radians(20)
+JUNCTIONS = ((-2.8, 0, -2.0), (1.2, 1, 2.0))    # cross-aisle near edge x, crossing box index, aisle centre x
+
+
+def junction_looks(traj, i, dec_dt):
+    """Peak signed yaw in the 1 s before the drone first crosses each cross aisle's near edge (active decisions)."""
+    active = traj[:, i, 6] > 0
+    x, yaw = traj[:, i, 0], traj[:, i, 3]
+    out = []
+    win = max(1, round(1.0 / dec_dt))
+    for edge, k, centre in JUNCTIONS:
+        hit = ((x >= edge) & active).nonzero()
+        if len(hit) == 0:
+            continue
+        t = int(hit[0])
+        seg = yaw[max(0, t - win + 1):t + 1]
+        peak = float(seg[seg.abs().argmax()])
+        box_y = float(traj[t, i, 4 + k])
+        out.append(dict(junction_x=centre, peak_yaw=peak, box_y=box_y,
+                        toward_box=bool(abs(peak) >= LOOK_RAD and (peak > 0) == (box_y > 0))))
     return out
 
 
@@ -94,6 +128,7 @@ def main():
         pol.load_state_dict(ckpt['state'], strict=True)
         pol.eval()
         N = env.num_envs
+        env.traj_log = []
         h = pol.init_h(N, dev)
         first = torch.ones(N, dtype=torch.bool, device=dev)
         with torch.no_grad():
@@ -109,7 +144,18 @@ def main():
                          state=env.state[i, 0, :13].tolist()) for i in bad[:20]]
             (args.output_dir / 'unfinished.json').write_text(json.dumps(dict(n=len(bad), first=dump), indent=1))
             raise RuntimeError(f'{len(bad)} episodes did not end; see unfinished.json')
-        rows = sorted((dict(r, set=sets[r['env']], cond=conds[r['env']]) for r in env.records), key=lambda r: r['env'])
+        traj = torch.stack(env.traj_log).cpu()            # (T, N, 7) per decision
+        dec_dt = env.dt * 6
+        rows = sorted((dict(r, set=sets[r['env']], cond=conds[r['env']], junctions=junction_looks(traj, r['env'], dec_dt))
+                       for r in env.records), key=lambda r: r['env'])
+        lo, hi = env._lows.cpu(), env._highs.cpu()
+        xy = traj[..., None, :2]
+        inside = ((xy >= lo[:, :2]) & (xy <= hi[:, :2])).all(-1).any(-1) & (traj[..., 6] > 0)
+        shelves = dict(shelf_top_m=float(hi[:, 2].max()), flight_ceiling_m=env.bounds[3],
+                       decisions_with_xy_over_a_shelf=int(inside.sum()),
+                       max_z_any=float(traj[..., 2][traj[..., 6] > 0].max()))
+        torch.save(dict(traj=traj, columns=['x', 'y', 'z', 'yaw', 'box0_y', 'box1_y', 'active'], seeds=seeds,
+                        conds=conds), args.output_dir / 'trajectories.pt')
         assert [r['env'] for r in rows] == list(range(N)) and all(r['seed'] == seeds[r['env']] for r in rows)
         (args.output_dir / 'episodes.json').write_text(json.dumps(rows, indent=1))
         summary = {}
@@ -118,6 +164,7 @@ def main():
                 sel = [r for r in rows if r['set'] == s and r['cond'] == c]
                 if sel:
                     summary[f'{s}/{c}'] = summarize(sel)
+        summary['shelves'] = shelves
         (args.output_dir / 'summary.json').write_text(json.dumps(summary, indent=2))
         print(json.dumps(summary), flush=True)
         print('RQ1_EVAL_COMPLETE', flush=True)
