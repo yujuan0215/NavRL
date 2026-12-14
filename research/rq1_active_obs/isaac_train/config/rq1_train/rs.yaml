@@ -1,0 +1,7 @@
+# Training variant rs (7.16 variant A): random start with the shared WarehouseEnv training-mode rule
+# (benchmark/warehouse_env.py _reset_idx, training_task): x ~ U(-6.5, 5.0), y ~ 0.2 * (U - 0.5),
+# z = 1.2; x back to -6.5 if the start is within 0.8 m of a box. Reward unchanged.
+# Training only: evaluation (eval_s1.py, run_s1_shared.py) always starts at B01.
+name: rs
+random_start: true
+timeout_penalty: 0.0

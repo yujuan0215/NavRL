@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -31,6 +32,12 @@ import run as shared_run          # noqa: E402  (shared benchmark/run.py, unmodi
 
 PPO = dict(lr=3e-4, gamma=0.99, lam=0.95, clip=0.2, vf=0.5, ent=0.01, epochs=4, minibatches=4)
 HEAD_UNLOCK = (100, 200)
+START_EDGES = (-6.5, -4.2, -1.9, 0.4, 2.7, 5.0)      # training start-x histogram bins (env_log start_x_hist)
+START_BASE_X = -6.5
+
+
+class EarlyStop(Exception):
+    pass
 
 
 class Deadline(Exception):
@@ -46,6 +53,10 @@ def parse():
     p.add_argument('mode', choices=['smoke', 'bench', 'train', 'check'])
     p.add_argument('--action', choices=['rq1_yaw', 'shared'], default='rq1_yaw')
     p.add_argument('--obsheight', choices=['h044', 'h100', 'h240'], default='h044')
+    p.add_argument('--train', choices=['base', 'rs', 'rstp'], default='base',
+                   help='training variant (rq1_train group); evaluation always uses base')
+    p.add_argument('--stop-zero-success-at', type=int, default=0,
+                   help='pilot early stop: stop at this iteration if training success has been 0 throughout (0: off)')
     p.add_argument('--hold-z', type=float, default=2.10, help='check mode: altitude-hold target (m)')
     p.add_argument('--num-envs', type=int, default=256)
     p.add_argument('--seed', type=int, default=0)
@@ -67,7 +78,8 @@ def compose(args):
 
     with initialize_config_dir(config_dir=str(ROOT / 'benchmark/config'), version_base=None):
         config = hydra_compose(config_name='rq1_s1', overrides=[
-            'scenario=warehouse_single', f'rq1_action={args.action}', f'rq1_obsheight={args.obsheight}'])
+            'scenario=warehouse_single', f'rq1_action={args.action}', f'rq1_obsheight={args.obsheight}',
+            f"rq1_train={getattr(args, 'train', 'base')}"])
     OmegaConf.set_struct(config, True)
     OmegaConf.set_struct(config.method, False)
     scenario = resolve(config)            # shared check: canonical scenario geometry and trajectories
@@ -101,8 +113,9 @@ def load_trainer(train_py, conditions, make_env):
 class VecEnv:
     """The interface train.train() uses (observe / step / obs_dim / act_dim / w_scale) + per-iteration env log."""
 
-    def __init__(self, env, log_path, horizon, deadline=None):
+    def __init__(self, env, log_path, horizon, deadline=None, stop_zero_success_at=0):
         self.env, self.horizon, self.deadline = env, horizon, deadline
+        self.stop_at, self.any_success = stop_zero_success_at, False
         self.obs_dim, self.act_dim = env.obs_dim, env.act_dim
         self.log = open(log_path, 'a') if log_path else None
         self.n = 0
@@ -130,12 +143,18 @@ class VecEnv:
         return out
 
     def flush(self):
+        import torch
         recs, self.env.records = self.env.records, []
         now = time.time()
         n = len(recs)
         frac = lambda k: sum(r['outcome'] == k for r in recs) / n if n else None
         mean = lambda xs: sum(xs) / len(xs) if xs else None
         succ = [r['time_s'] for r in recs if r['outcome'] == 'success']
+        draws, self.env.start_draws = self.env.start_draws, []
+        sx = torch.cat(draws).tolist() if draws else []           # starts drawn (episodes begun) this iteration
+        edges = START_EDGES
+        hist = [sum(lo <= x < hi or (k == len(edges) - 2 and x == hi) for x in sx)
+                for k, (lo, hi) in enumerate(zip(edges[:-1], edges[1:]))]
         rec = dict(it=self.n // self.horizon - 1, episodes=n, succ=frac('success'), coll_shelf=frac('shelf'),
                    coll_box=frac('box'), oob=frac('oob'), timeout=frac('timeout'), arrival_s=mean(succ),
                    mid_z=mean([r['mid_z'] for r in recs if r['mid_z'] is not None]),
@@ -143,16 +162,23 @@ class VecEnv:
                    frac_mid_above_box=mean([r['frac_mid_above_box'] for r in recs if r['frac_mid_above_box'] is not None]),
                    mean_abs_yaw=mean([r['mean_abs_yaw'] for r in recs]), w_scale=self.env.w_scale,
                    decisions_per_s=self.horizon * self.env.num_envs / max(now - self.t_window, 1e-9),
-                   wall=now - self.t0, seed_next=getattr(self.env, 'seed_next', None))
+                   wall=now - self.t0, seed_next=getattr(self.env, 'seed_next', None),
+                   start_drawn=len(sx), start_x_mean=mean(sx),
+                   start_at_base=(sum(abs(x - START_BASE_X) < 1e-3 for x in sx) / len(sx) if sx else None),
+                   start_x_hist=hist)
         self.t_window = now
+        self.any_success |= bool(rec['succ'])
         if self.log:
             self.log.write(json.dumps(rec) + '\n')
             self.log.flush()
+        if self.stop_at and rec['it'] >= self.stop_at and not self.any_success:
+            raise EarlyStop(rec['it'])
         return rec
 
 
 def cond_name(args):
-    return f"s1_{'yaw' if args.action == 'rq1_yaw' else 'fix'}_{args.obsheight}"
+    train = getattr(args, 'train', 'base')
+    return f"s1_{'yaw' if args.action == 'rq1_yaw' else 'fix'}_{args.obsheight}" + ('' if train == 'base' else f'_{train}')
 
 
 def build_env(args, config, scenario, **kw):
@@ -177,6 +203,7 @@ def checkpoint_cfg(env, args):
                 act_dim=env.act_dim, action=args.action, obsheight=args.obsheight, box_dims=d['box_dims'],
                 box_center=d['box_center'], box_amplitude=d['box_amplitude'], decision_ticks=d['decision_ticks'],
                 yaw_rate_max=d['yaw_rate_max'], yaw_lead_max=d['yaw_lead_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
+                train=d['train_variant'], random_start=d['random_start'],
                 head_unlock=list(HEAD_UNLOCK) if args.action == 'rq1_yaw' else None)
 
 
@@ -393,20 +420,27 @@ def train_mode(args, config, scenario):
     run_dir = args.output_dir / f'{cond}_s{args.seed}'
     run_dir.mkdir(parents=True, exist_ok=True)
     deadline = time.time() + args.time_limit if args.time_limit > 0 else None
-    vec = VecEnv(env, run_dir / 'env_log.jsonl', args.horizon, deadline=deadline)
+    vec = VecEnv(env, run_dir / 'env_log.jsonl', args.horizon, deadline=deadline,
+                 stop_zero_success_at=args.stop_zero_success_at)
     conds = {cond: checkpoint_cfg(env, args)}
     _, train = load_trainer(HERE / 'train.py', conds, lambda *a_, **k_: vec)
     meta = json.loads((args.output_dir / 'rq1_train.json').read_text())
     meta.update(cond=cond, checkpoint_cfg=conds[cond], ppo=dict(PPO, horizon=args.horizon, iters=args.iters,
                 num_envs=args.num_envs, seed=args.seed, save_every=args.save_every), time_limit_s=args.time_limit)
     (args.output_dir / 'rq1_train.json').write_text(json.dumps(meta, indent=2))
-    stopped = False
+    stopped, early = False, None
     t0 = time.time()
     try:
         train(train_args(args, args.output_dir))
     except Deadline:
         stopped = True
-    meta.update(stopped_at_time_limit=stopped, train_wall_s=time.time() - t0,
+    except EarlyStop as e:
+        # pilot rule: training success 0 through iteration stop_at -> stop, record as hovering. policy.pt = the
+        # checkpoint saved after iteration stop_at (policy_it<stop_at>.pt), so the evaluators and the queue run on it.
+        ck = run_dir / f'policy_it{args.stop_zero_success_at}.pt'
+        shutil.copyfile(ck, run_dir / 'policy.pt')
+        early = dict(at_iteration=e.args[0], reason='training success 0 throughout (hovering)', policy_pt_from=ck.name)
+    meta.update(stopped_at_time_limit=stopped, early_stop=early, train_wall_s=time.time() - t0,
                 train_seeds_used=[getattr(env, 'seed_base', None), env.seed_next - 1],
                 torch_max_allocated_gb=torch.cuda.max_memory_allocated() / 2 ** 30)
     (args.output_dir / 'rq1_train.json').write_text(json.dumps(meta, indent=2))
@@ -424,6 +458,7 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=False)
     OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
     provenance = dict(label=args.label, argv=sys.argv, mode=args.mode, action=args.action, obsheight=args.obsheight,
+                      train=args.train, stop_zero_success_at=args.stop_zero_success_at,
                       num_envs=args.num_envs, seed=args.seed,
                       shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                       research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),

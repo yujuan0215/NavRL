@@ -1,0 +1,5 @@
+# Training variant base: every training episode starts at B01 (-6.5, 0, 1.2); reward as RewardCfg
+# (shared_env3d.SharedWarehouseEnv3D.step settings). Evaluation always composes this option.
+name: base
+random_start: false
+timeout_penalty: 0.0

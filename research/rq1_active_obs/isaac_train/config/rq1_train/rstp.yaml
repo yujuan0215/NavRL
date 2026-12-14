@@ -1,0 +1,6 @@
+# Training variant rstp (7.16 variant B): random start as rs, plus a timeout penalty: an episode that
+# ends by the time limit gets an extra -10 (= r_coll, the fixed collision penalty). Rest of the reward
+# unchanged. Training only: evaluation always starts at B01.
+name: rstp
+random_start: true
+timeout_penalty: 10.0

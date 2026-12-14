@@ -3,6 +3,8 @@
 # group is unchanged, so scenario.resolve() accepts it. The variants live in their own groups:
 #   rq1_action:    shared (3-d world velocity, Lee holds the current yaw)  | rq1_yaw (4-d, + yaw rate)
 #   rq1_obsheight: h044 (shared 0.44 m cube) | h100 | h240 (taller boxes, same 0.44 m footprint)
+#   rq1_train:     base (start at B01) | rs (shared training-mode random start) | rs + timeout penalty
+#                  (training only; evaluation always composes base)
 # Staged into benchmark/config/ by isaac_train/run_train.sh; used by train_s1.py / eval_s1.py only.
 defaults:
   - sensor: reference
@@ -14,6 +16,7 @@ defaults:
   - information: reference
   - rq1_action: rq1_yaw
   - rq1_obsheight: h044
+  - rq1_train: base
   - _self_
 
 protocol: canonical

@@ -21,6 +21,10 @@ scene, Hummingbird, terrain, shelf boxes and ray caster. Differences, all resear
   the current yaw (as mission_runner).
 * Observation (actor and critic): `pack_observation(packet)` only. Reward: simulator truth (allowed), mirroring
   shared_env3d.SharedWarehouseEnv3D.step (see `RewardCfg`); no altitude corridor, no alt_filter.
+* Training variant (group rq1_train; training only, evaluation always starts at B01): `random_start` draws the
+  episode start with the shared WarehouseEnv training-mode rule (warehouse_env.py `_reset_idx`, training_task):
+  x ~ U(-6.5, 5.0), y ~ 0.2 * (U - 0.5), z = 1.2; back to x = -6.5 if within 0.8 m of a box (here: the episode's
+  own boxes at t = 0). `timeout_penalty`: extra -r_timeout when the episode ends by the time limit.
 """
 import math
 from dataclasses import dataclass, asdict
@@ -48,6 +52,12 @@ class RewardCfg:
     r_alt: float = 0.02             # - r_alt * (z - 1.2)^2
     yaw_w: float = 0.01             # - yaw_w * a3^2 (rq1_yaw only)
     smooth_w: float = 0.01          # - smooth_w * |a - a_prev|^2
+    r_timeout: float = 0.0          # - r_timeout when the episode times out (rq1_train timeout_penalty)
+
+
+# shared WarehouseEnv training-mode start rule (warehouse_env.py _reset_idx, training_task)
+RS_X0, RS_XSPAN, RS_YSPAN, RS_NEAR = -6.5, 11.5, 0.2, 0.8
+START_SEED_OFFSET = 3 * 10 ** 9     # start draw generator: CPU, seeded with episode seed + offset
 
 
 def box_geometry(config):
@@ -102,7 +112,10 @@ class RQ1S1Env(WarehouseEnv):
         self.tick_log = None        # list -> per-tick (x, y, z, yaw, target_yaw, vx) for checks
         self.traj_log = None        # list -> per-decision (x, y, z, yaw, box0 y, box1 y, active) for evaluation
         self.vmax, self.vzmax = float(config.limits.horizontal), float(config.limits.vertical)
-        self.reward_cfg = reward or RewardCfg()
+        tv = config.rq1_train
+        self.train_variant = tv.name
+        self.random_start = bool(tv.random_start) and seeds is None        # evaluation: always the base B01
+        self.reward_cfg = reward or RewardCfg(r_timeout=float(tv.timeout_penalty))
         self.reset_on_done, self.no_look = reset_on_done, no_look
         super().__init__(cfg)
         from omni_drones.controllers import LeePositionController
@@ -137,6 +150,8 @@ class RQ1S1Env(WarehouseEnv):
         self._box_state[..., 3] = 1.
         self.tick, self.dec, self.ep_seed = z(N, dtype=torch.long), z(N, dtype=torch.long), z(N, dtype=torch.long)
         self.target_yaw, self.prev_dist = z(N), z(N)
+        self.start_pos = z(N, 3)
+        self.start_draws = []
         self.prev_act = z(N, self.act_dim)
         self.finished = z(N, dtype=torch.bool)          # evaluation: episode over, env idle
         self.acc = {k: z(N) for k in ('mid_z', 'mid_n', 'max_z', 'abs_yaw', 'n', 'above', 'below', 'path',
@@ -204,6 +219,7 @@ class RQ1S1Env(WarehouseEnv):
             self.box_phase[i], self.box_freq[i] = self.drawer.draw(seed)
         n = len(ids)
         self.tick[ids] = 0
+        self._move_boxes()                                       # the new episodes' boxes at t = 0
         self.dec[ids] = 0
         self.target_yaw[ids] = 0.
         self.prev_act[ids] = 0.
@@ -213,6 +229,15 @@ class RQ1S1Env(WarehouseEnv):
         self.acc['min_dyn'][ids] = torch.inf
         self.drone._reset_idx(ids, False)
         pos = self.start.expand(n, 1, 3).clone()
+        if self.random_start:
+            u = torch.stack([torch.rand(2, generator=torch.Generator().manual_seed(int(self.ep_seed[i]) + START_SEED_OFFSET))
+                             for i in ids.tolist()]).to(self.device)
+            pos[:, 0, 0] = RS_X0 + RS_XSPAN * u[:, 0]
+            pos[:, 0, 1] = RS_YSPAN * (u[:, 1] - .5)
+            near = (pos[:, 0, None, :] - self.box_pos[ids]).norm(dim=-1).amin(-1) < RS_NEAR
+            pos[near, 0, 0] = RS_X0
+        self.start_pos[ids] = pos[:, 0]
+        self.start_draws.append(pos[:, 0, 0].clone())          # training log: start x of every drawn episode
         quat = torch.zeros(n, 1, 4, device=self.device)
         quat[..., 0] = 1.
         self.drone.set_world_poses(pos, quat, ids)
@@ -224,7 +249,7 @@ class RQ1S1Env(WarehouseEnv):
         if view is not None:
             view.flush()
         self.state = self.drone.get_state(env_frame=False)
-        self.prev_dist[ids] = (self.goal - self.start).norm()
+        self.prev_dist[ids] = (self.goal - pos[:, 0]).norm(dim=-1)
 
     # ---- packet / observation
     def packet(self):
@@ -342,6 +367,7 @@ class RQ1S1Env(WarehouseEnv):
         reward = reward - rc.shelf_w * torch.relu(rc.shelf_margin - self.static_clearance(end_pos))
         remaining = (self.max_decisions - self.dec).clamp(min=0).float()
         reward = reward + rc.r_success * success.float() - (rc.r_coll + rc.time_cost * remaining) * collision.float()
+        reward = reward - rc.r_timeout * timeout.float()
         d_box = self.box_distance(end_pos, end_box)
         box_pad = self.box_dims[:, 0] / 2 + self.pad
         speed = (end_vel.norm(dim=-1) / self.vmax).clamp(max=1.0)
@@ -385,6 +411,7 @@ class RQ1S1Env(WarehouseEnv):
         seeds, ticks = self.ep_seed[ids].tolist(), end_tick[ids].tolist()
         slots = ids.tolist()
         final = end_pos[ids].tolist()
+        starts = self.start_pos[ids].tolist()
         for j in range(len(ids)):
             outcome = next((k for k in ('success', 'shelf', 'box', 'oob', 'timeout') if cols[k][j]), None)
             self.records.append(dict(
@@ -396,7 +423,7 @@ class RQ1S1Env(WarehouseEnv):
                 if outcome == 'oob' else None,
                 max_z=acc['max_z'][j], mean_abs_yaw=acc['abs_yaw'][j] / max(acc['n'][j], 1.0),
                 path_m=acc['path'][j], min_static_m=acc['min_static'][j], min_dynamic_m=acc['min_dyn'][j],
-                final=[round(c, 3) for c in final[j]]))
+                final=[round(c, 3) for c in final[j]], start=[round(c, 3) for c in starts[j]]))
 
     def describe(self):
         return dict(num_envs=self.num_envs, dt=self.dt, decision_ticks=DECISION_TICKS,
@@ -408,4 +435,4 @@ class RQ1S1Env(WarehouseEnv):
                     yaw_lead_max=self.yaw_lead, box_collision_band=self.band,
                     reward=asdict(self.reward_cfg), no_look=self.no_look if isinstance(self.no_look, bool) else 'mask', start=self.start.tolist(),
                     goal=self.goal.tolist(), tolerance=self.radius, padding=self.pad, bounds=self.bounds,
-                    max_episode_time_s=self.t_max)
+                    max_episode_time_s=self.t_max, train_variant=self.train_variant, random_start=self.random_start)
