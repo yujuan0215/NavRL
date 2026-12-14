@@ -52,7 +52,7 @@ for p in isaaclab isaaclab_assets isaaclab_contrib isaaclab_mimic isaaclab_rl is
     lab_sources+="${lab_sources:+:}/workspace/IsaacLab/source/$p"
 done
 research_commit="$(git -C "$INTEG" rev-parse HEAD)"
-research_dirty="$(git -C "$INTEG" status --porcelain -- research/rq1_active_obs/isaac_train research/rq1_active_obs/train.py | grep -v '^?? .*runs/' | wc -l)"
+research_dirty="$(git -C "$INTEG" status --porcelain -- research/rq1_active_obs/isaac_train research/rq1_active_obs/train.py | { grep -v '^?? .*runs/' || true; } | wc -l)"
 inner='set -e; umask 0002
 cp -a /workspace/NavRL/isaac-training/third_party/OmniDrones /tmp/OmniDrones
 cp -a /workspace/NavRL/benchmark/compat/isaac-training/third_party/OmniDrones/. /tmp/OmniDrones/
