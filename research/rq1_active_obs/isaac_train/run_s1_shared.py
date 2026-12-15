@@ -38,6 +38,11 @@ def parse():
     return p.parse_args()
 
 
+def oob_kind(x, y, z, zmin=0.35, zmax=2.2, tol=0.005):
+    """Which bound an out-of-bounds exit crossed, from the last logged position (rounded to 1e-4 m)."""
+    return 'ceiling' if z >= zmax - tol else 'floor' if z <= zmin + tol else 'side'
+
+
 def install(config, ckpt_cfg, output_dir, alt=False):
     import torch
     from tensordict import TensorDict
@@ -115,7 +120,7 @@ def install(config, ckpt_cfg, output_dir, alt=False):
         final = rows[-1]
         kind = None
         if row['out_of_bounds']:
-            kind = 'ceiling' if final[3] > 2.2 else 'floor' if final[3] < 0.35 else 'side'
+            kind = oob_kind(final[1], final[2], final[3])   # logged positions are rounded: 5 mm tolerance
         row.update(minimum_static_clearance_m=tr['min_static'], minimum_dynamic_clearance_m=tr['min_dynamic'],
                    final_position=final[1:4], out_of_bounds_kind=kind,
                    altitude=dict(mean_mid=sum(mid) / len(mid) if mid else None, max=max(r[3] for r in rows),

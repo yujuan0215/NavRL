@@ -6,7 +6,7 @@
   ~/miniforge3/bin/python summarize_s1.py training NAME [NAME ...]    (start-x distribution, timeout rate over training)
   ~/miniforge3/bin/python summarize_s1.py traj NAME [NAME ...]        (junctions: wait in front, or time the crossing)
   ~/miniforge3/bin/python summarize_s1.py ceiling EVAL_RUN            (ceiling exits; eval run made with --tick-diag)
-  ~/miniforge3/bin/python summarize_s1.py altcmp BASE ALT             (altitude filter off / on; BASE_eval, ALT_eval, *_shared)
+  ~/miniforge3/bin/python summarize_s1.py altcmp BASE_EVAL BASE_SHARED ALT_EVAL ALT_SHARED   (altitude filter off / on)
 """
 import argparse
 import csv
@@ -59,6 +59,15 @@ def curve(run, every):
                                                                          for k, v in log[-1].items()}))
 
 
+def runner_oob_kind(e):
+    """Shared-runner out-of-bounds kind from the final position (runs before run_s1_shared.oob_kind used a strict
+    z > 2.2 on the rounded last position and labelled ceiling exits at exactly 2.2 as side)."""
+    if not e['out_of_bounds']:
+        return None
+    z = e['final_position'][2]
+    return 'ceiling' if z >= 2.2 - 0.005 else 'floor' if z <= 0.35 + 0.005 else 'side'
+
+
 def learned_iteration(env_log, window=10, level=0.5):
     """First iteration whose trailing `window`-iteration (episode-weighted) training success is >= level."""
     rows = [json.loads(line) for line in open(env_log)]
@@ -81,7 +90,7 @@ def run_report(name):
     env = [json.loads(line) for line in open(run / 'env_log.jsonl')]
     tail = [r for r in env[-50:] if r['succ'] is not None]
     tail_succ = sum(r['succ'] * r['episodes'] for r in tail) / max(sum(r['episodes'] for r in tail), 1)
-    kinds = [e.get('out_of_bounds_kind') for e in sh_eps if e['out_of_bounds']]
+    kinds = [runner_oob_kind(e) for e in sh_eps if e['out_of_bounds']]
     arr = [e['duration_s'] for e in sh_eps if e['mission_success']]
     h, nl = ev['heldout/normal'], ev['heldout/no_look']
     j = h.get('junction') or dict(approaches=0, frac_look_20deg=None, frac_looks_toward_box_side=None)
@@ -319,27 +328,28 @@ def ceiling(eval_name, n_show=3, window_s=1.0):
     return rows
 
 
-def altcmp(base, alt):
-    """Side by side: eval runs (shared 12 + held-out 200) and shared-runner runs, without / with --alt-safety."""
+def altcmp(base_eval, base_shared, alt_eval, alt_shared):
+    """Side by side, without / with --alt-safety: eval runs (shared 12 + held-out 200; run directory names) and
+    shared-runner runs (12 seeds)."""
     pc = lambda v: '—' if v is None else f'{100 * v:.1f}'
     print('| seeds | altitude filter | success | shelf | box | ceiling | floor | side | timeout | mean arrival s |')
     print('|---|---|---|---|---|---|---|---|---|---|')
     for key in ('heldout/normal', 'shared/normal'):
-        for label, name in (('off', base), ('on', alt)):
-            h = json.loads((RUNS / f'{name}_eval' / 'summary.json').read_text())[key]
+        for label, name in (('off', base_eval), ('on', alt_eval)):
+            h = json.loads((RUNS / name / 'summary.json').read_text())[key]
             arr_s = '—' if h['arrival_s'] is None else f"{h['arrival_s']:.1f}"
             print(f"| {key.split('/')[0]} ({h['n']}) | {label} | {pc(h['success'])} | {pc(h['shelf'])} | {pc(h['box'])} | "
                   f"{pc(h['oob_ceiling'])} | {pc(h['oob_floor'])} | {pc(h['oob_side'])} | {pc(h['timeout'])} | "
                   f"{arr_s} |")
-    for label, name in (('off', base), ('on', alt)):
-        eps = json.loads((RUNS / f'{name}_shared' / 'episodes.json').read_text())
+    for label, name in (('off', base_shared), ('on', alt_shared)):
+        eps = json.loads((RUNS / name / 'episodes.json').read_text())
         n = len(eps)
         cnt = lambda f: sum(1 for e in eps if f(e))
         arr = [e['duration_s'] for e in eps if e['mission_success']]
         print(f"| shared runner (12) | {label} | {cnt(lambda e: e['mission_success'])}/{n} | "
               f"{cnt(lambda e: e['static_obstacle_collision'])} | {cnt(lambda e: e['scripted_dynamic_obstacle_collision'])} | "
-              f"{cnt(lambda e: e.get('out_of_bounds_kind') == 'ceiling')} | {cnt(lambda e: e.get('out_of_bounds_kind') == 'floor')} | "
-              f"{cnt(lambda e: e.get('out_of_bounds_kind') == 'side')} | {cnt(lambda e: e['timeout'])} | "
+              f"{cnt(lambda e: runner_oob_kind(e) == 'ceiling')} | {cnt(lambda e: runner_oob_kind(e) == 'floor')} | "
+              f"{cnt(lambda e: runner_oob_kind(e) == 'side')} | {cnt(lambda e: e['timeout'])} | "
               f"{sum(arr) / len(arr) if arr else float('nan'):.1f} |")
 
 
