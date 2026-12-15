@@ -1,0 +1,7 @@
+# Research variant (tsaiying): S0 = warehouse_single with no scripted dynamic obstacles.
+# Same as `--scenario warehouse_single --override scenario.num_scripted_obstacles=0` in the shared runner.
+defaults:
+  - warehouse_single
+  - _self_
+
+num_scripted_obstacles: 0

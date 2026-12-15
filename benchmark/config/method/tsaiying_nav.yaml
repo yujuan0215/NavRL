@@ -1,0 +1,10 @@
+# Local navigation method: research/tsaiying_nav/adapter.py (--method research.tsaiying_nav.adapter:create).
+# Values mirror adapter.DEFAULTS; pass the same keys to the shared runner with --override method.<key>=<value>.
+checkpoint: null            # required; or $TSAIYING_NAV_CHECKPOINT
+device: null                # cuda if available
+yaw_frame: goal             # heading features relative to the assigned goal frame (world == goal in training)
+direction_mode: assigned    # goal frame fixed per assigned goal or waypoint, as in training
+altitude_target: 1.2        # m, training altitude hold
+vertical_limit: 0.45        # m/s, canonical vertical envelope
+yaw_mode: hold              # the shared XYZ interface cannot carry the checkpoint's yaw-rate output
+goal_change_tolerance: 0.001

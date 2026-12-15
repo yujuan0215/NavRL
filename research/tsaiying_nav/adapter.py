@@ -1,0 +1,135 @@
+"""tsaiying's NavRL PPO (planar velocity + yaw) as a shared-benchmark local navigation method.
+
+    --method research.tsaiying_nav.adapter:create --override method.checkpoint=/path/to/policy.pt
+
+One instance per controlled UAV (the shared runners call the factory per UAV and per episode). Each instance
+keeps only its own state: the goal frame of its currently assigned goal or waypoint, and a short log.
+Station allocation, mission progress and other UAVs' goals are outside this module.
+
+Information: the instance reads only the legal per-UAV packet (ego, depth, hit, dynamic, dynamic_valid, goal).
+The checkpoint's actor and critic were trained on the same canonical opaque inputs (shared feature extractor),
+so no privileged input is needed or available here.
+
+Yaw: the checkpoint also outputs a yaw rate. The shared interface carries three world velocity components and
+the Lee controller holds the current yaw, so the yaw request is logged and NOT applied (``yaw_mode: hold``).
+That equals the ``fixed_yaw`` condition of the original research evaluation, not the trained operating point.
+"""
+import os
+from pathlib import Path
+
+import torch
+
+from .policy_io import ACTION_DIM, STATE_DIM, decode, goal_direction, pack
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+DEFAULTS = dict(
+    checkpoint=None,          # required: method.checkpoint or $TSAIYING_NAV_CHECKPOINT
+    device=None,              # default: cuda if available
+    yaw_frame='goal',         # 'goal' | 'world' heading features, see policy_io.heading_features
+    direction_mode='assigned',  # 'assigned': goal frame fixed per goal (training); 'current': recomputed per call
+    altitude_target=1.2,      # m, training altitude hold
+    vertical_limit=0.45,      # m/s, canonical vertical envelope
+    yaw_mode='hold',          # only 'hold' is possible through the shared XYZ interface
+    goal_change_tolerance=1e-3,  # m, a goal moved by more than this is a new goal
+)
+_POLICIES = {}
+
+
+def _bind_utils():
+    """Make the NavRL training utilities importable as ``utils`` (the runner already binds them)."""
+    import sys
+    if 'utils' in sys.modules:
+        return
+    import importlib.util
+    path = REPO / 'isaac-training/training/scripts/utils.py'
+    spec = importlib.util.spec_from_file_location('utils', path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules['utils'] = module
+    spec.loader.exec_module(module)
+
+
+def load_policy(checkpoint, device):
+    """Strict load into the unchanged NavRL PPO with this checkpoint's input/output sizes."""
+    key = (str(Path(checkpoint).resolve()), str(device))
+    if key in _POLICIES:
+        return _POLICIES[key]
+    _bind_utils()
+    from hydra import compose, initialize_config_dir
+    from torchrl.data import CompositeSpec, UnboundedContinuousTensorSpec
+    from reference_ppo import PPO
+
+    with initialize_config_dir(config_dir=str(REPO / 'isaac-training/training/cfg'), version_base=None):
+        cfg = compose(config_name='train')
+    cfg.algo.feature_extractor.dyn_obs_num = 5
+
+    def continuous(*dims):
+        return UnboundedContinuousTensorSpec(dims, device=device)
+
+    features = CompositeSpec(state=continuous(STATE_DIM), lidar=continuous(1, 36, 4),
+                             direction=continuous(1, 3), dynamic_obstacle=continuous(1, 5, 10))
+    obs_spec = CompositeSpec(agents=CompositeSpec(observation=features)).expand(1)
+    action_spec = CompositeSpec(agents=CompositeSpec(action=continuous(ACTION_DIM))).expand(1)
+    policy = PPO(cfg.algo, obs_spec, action_spec, device)
+    policy.load_state_dict(torch.load(checkpoint, map_location=device, weights_only=True), strict=True)
+    # PPO overrides train(batch), so nn.Module.eval() is unusable; the network has no dropout or batch norm.
+    _POLICIES[key] = policy
+    return policy
+
+
+def _sensor():
+    from omegaconf import OmegaConf
+    return OmegaConf.load(REPO / 'benchmark/config/sensor/reference.yaml')
+
+
+class TsaiyingNavController:
+    def __init__(self, config):
+        self.config = {**DEFAULTS, **{k: v for k, v in dict(config).items() if v is not None}}
+        checkpoint = self.config['checkpoint'] or os.environ.get('TSAIYING_NAV_CHECKPOINT')
+        if not checkpoint:
+            raise ValueError('set method.checkpoint or TSAIYING_NAV_CHECKPOINT')
+        if self.config['yaw_mode'] != 'hold':
+            raise ValueError('the shared interface has no yaw command; only yaw_mode=hold is supported')
+        if self.config['direction_mode'] not in ('assigned', 'current'):
+            raise ValueError('direction_mode must be assigned or current')
+        device = self.config['device'] or ('cuda' if torch.cuda.is_available() else 'cpu')
+        self.device = torch.device(device)
+        self.policy = load_policy(checkpoint, self.device)
+        self.sensor = _sensor()
+        self.reset(seed=None, map_prior=None)
+
+    def reset(self, *, seed, map_prior):
+        # map_prior is deliberately ignored: the local policy uses its assigned goal and the sensor packet only.
+        self.goal = None
+        self.direction = None
+        self.log = dict(seed=seed, goal_updates=0, steps=0, yaw_rate_requested_abs_sum=0.)
+
+    def _update_goal(self, ego, goal):
+        changed = self.goal is None or (goal - self.goal).norm() > self.config['goal_change_tolerance']
+        if changed:
+            self.goal = goal.clone()
+            self.log['goal_updates'] += 1
+        if changed or self.config['direction_mode'] == 'current':
+            self.direction = goal_direction(ego, goal)
+
+    @torch.no_grad()
+    def __call__(self, observation):
+        from torchrl.envs.utils import ExplorationType, set_exploration_type
+
+        obs = {key: value.to(self.device) for key, value in observation.items()}
+        ego, goal = obs['ego'].float(), obs['goal'].float()
+        self._update_goal(ego, goal)
+        td = pack(obs, self.sensor, self.direction, self.config['yaw_frame'])
+        with set_exploration_type(ExplorationType.MEAN):
+            self.policy.feature_extractor(td)
+            self.policy.actor(td)
+        out = decode(td['agents', 'action_normalized'], self.direction, ego[2],
+                     float(self.config['altitude_target']), float(self.config['vertical_limit']))
+        self.log['steps'] += 1
+        self.log['yaw_rate_requested_abs_sum'] += abs(out.yaw_rate)
+        self.last_yaw_rate = out.yaw_rate
+        return out.velocity
+
+
+def create(config):
+    return TsaiyingNavController(config)
