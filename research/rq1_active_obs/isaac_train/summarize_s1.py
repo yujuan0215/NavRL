@@ -7,6 +7,7 @@
   ~/miniforge3/bin/python summarize_s1.py traj NAME [NAME ...]        (junctions: wait in front, or time the crossing)
   ~/miniforge3/bin/python summarize_s1.py ceiling EVAL_RUN            (ceiling exits; eval run made with --tick-diag)
   ~/miniforge3/bin/python summarize_s1.py altcmp BASE_EVAL BASE_SHARED ALT_EVAL ALT_SHARED   (altitude filter off / on)
+  ~/miniforge3/bin/python summarize_s1.py altall all                  (zoff_/zon_ runs of after_s1.sh, every model)
 """
 import argparse
 import csv
@@ -381,9 +382,34 @@ def altcmp(base_eval, base_shared, alt_eval, alt_shared):
               f"{sum(arr) / len(arr) if arr else float('nan'):.1f} |")
 
 
+def altall(prefix_off='zoff_', prefix_on='zon_', names=None):
+    """Altitude filter off / on for every queue model: held-out 200 and shared 12 (eval_s1), shared runner (12)."""
+    names = names or sorted(p.name[len(prefix_on):-len('_shared')] for p in RUNS.glob(f'{prefix_on}*_shared')
+                            if (p / 'summary.json').exists())
+    pc = lambda v: '—' if v is None else f'{100 * v:.1f}'
+    print('| run | seeds | filter | success | shelf | box | ceiling | floor | side | timeout | mean arrival s |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|')
+    for n in names:
+        for key in ('heldout/normal', 'shared/normal'):
+            for label, d in (('off', f'{prefix_off}{n}_eval'), ('on', f'{prefix_on}{n}_eval')):
+                h = json.loads((RUNS / d / 'summary.json').read_text())[key]
+                arr = '—' if h['arrival_s'] is None else f"{h['arrival_s']:.1f}"
+                print(f"| {n} | {key.split('/')[0]} | {label} | {pc(h['success'])} | {pc(h['shelf'])} | {pc(h['box'])} | "
+                      f"{pc(h['oob_ceiling'])} | {pc(h['oob_floor'])} | {pc(h['oob_side'])} | {pc(h['timeout'])} | {arr} |")
+        for label, d in (('off', f'{n}_shared'), ('on', f'{prefix_on}{n}_shared')):
+            eps = json.loads((RUNS / d / 'episodes.json').read_text())
+            cnt = lambda f: sum(1 for e in eps if f(e))
+            arr = [e['duration_s'] for e in eps if e['mission_success']]
+            print(f"| {n} | runner | {label} | {cnt(lambda e: e['mission_success'])}/{len(eps)} | "
+                  f"{cnt(lambda e: e['static_obstacle_collision'])} | {cnt(lambda e: e['scripted_dynamic_obstacle_collision'])} | "
+                  f"{cnt(lambda e: runner_oob_kind(e) == 'ceiling')} | {cnt(lambda e: runner_oob_kind(e) == 'floor')} | "
+                  f"{cnt(lambda e: runner_oob_kind(e) == 'side')} | {cnt(lambda e: e['timeout'])} | "
+                  f"{sum(arr) / len(arr) if arr else float('nan'):.1f} |")
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
-    p.add_argument('what', choices=['bench', 'curve', 'report', 'training', 'traj', 'ceiling', 'altcmp'])
+    p.add_argument('what', choices=['bench', 'curve', 'report', 'training', 'traj', 'ceiling', 'altcmp', 'altall'])
     p.add_argument('names', nargs='+')
     p.add_argument('--every', type=int, default=10)
     a = p.parse_args()
@@ -400,6 +426,8 @@ if __name__ == '__main__':
             ceiling(n)
     elif a.what == 'altcmp':
         altcmp(*a.names)
+    elif a.what == 'altall':
+        altall(names=None if a.names == ['all'] else a.names)
     else:
         for name in a.names:
             curve(name, a.every)
