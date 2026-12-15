@@ -1,0 +1,5 @@
+# Box speed variant (RQ1 7.18): every episode's frequency multiplier range [0.8, 1.2) of the shared rule
+# (WarehouseEnv.set_scenario) is scaled by k, i.e. frequencies drawn as usual, then multiplied by k.
+# Same phases and the same draws as k = 1, so results are paired by seed. Amplitudes unchanged.
+name: k125
+k: 1.25

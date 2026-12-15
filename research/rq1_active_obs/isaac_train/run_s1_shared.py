@@ -12,6 +12,7 @@ Runs the unmodified shared run_missions (warehouse_single, seeds 10000-10011, ev
    clearance to unpadded shelves / boxes (box dims), mid-section altitude, band fractions, heading.
 4. --alt-safety / --full-safety (default off): the altitude (or altitude + wall) safety filter of s1_evalopts.py
    on the commanded velocity, every tick between the controller (after the shared limit_velocity) and Lee.
+5. --speed kXXX (rq1_speed, default: the checkpoint's): set_scenario draws as shared, then frequencies x k.
 """
 import argparse
 import gzip
@@ -36,6 +37,8 @@ def parse():
     p.add_argument('--label', default='')
     p.add_argument('--alt-safety', action='store_true', help='evaluation-only altitude safety filter (default off)')
     p.add_argument('--full-safety', action='store_true', help='altitude + wall safety filter (default off)')
+    p.add_argument('--speed', choices=['k100', 'k125', 'k150', 'k200'], default=None,
+                   help="box speed variant (default: the checkpoint's training speed)")
     return p.parse_args()
 
 
@@ -70,6 +73,18 @@ def install(config, ckpt_cfg, output_dir, mode=None):
             v = safety(velocities, ego[..., :3].reshape(velocities.shape), mode, vmax, vzmax)
             return inner_step(env, flight, ego, v)
         mission_runner._step = _step_safe
+
+    k = float(config.rq1_speed.k)
+    if k != 1.0:       # rq1_speed: the shared draw, then frequencies x k (same phases, same draws)
+        orig_set = env_cls.set_scenario
+
+        def set_scenario(self, seed):
+            orig_set(self, seed)
+            self.frequencies = self.frequencies * k
+            self.update_motion_state()
+            self.write_motion()
+            self.previous_obstacles = self.dyn_obs_state[:, :3].clone()
+        env_cls.set_scenario = set_scenario
 
     from s1_env import box_geometry
     center, amplitude, dims = (torch.tensor(v) for v in box_geometry(config))
@@ -149,7 +164,7 @@ def main():
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
     cc = ckpt['cfg']
     targs = SimpleNamespace(action=cc['action'], obsheight=cc['obsheight'], num_envs=1, seed=0,
-                            output_dir=args.output_dir)
+                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'))
     config, scenario = train_s1.compose(targs)
     from omegaconf import OmegaConf
     from isaacsim import SimulationApp
@@ -168,6 +183,8 @@ def main():
                 env_replaced=cc['obsheight'] != 'h044', step_passes_target_yaw=cc['action'] == 'rq1_yaw',
                 alt_safety=__import__('s1_evalopts').alt_safety_desc() if args.alt_safety else None,
                 safety_filter=__import__('s1_evalopts').safety_desc(mode), checkpoint_safety=cc.get('safety', 'none'),
+                speed=targs.speed, speed_k=float(config.rq1_speed.k),
+                set_scenario_scaled=float(config.rq1_speed.k) != 1.0,
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'), research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
                 files_sha256={p.name: train_s1.sha256(p) for p in sorted(HERE.glob('*.py'))})
     (args.output_dir / 'rq1_shared_eval.json').write_text(json.dumps(meta, indent=2))

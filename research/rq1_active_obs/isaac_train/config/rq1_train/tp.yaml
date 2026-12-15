@@ -1,0 +1,5 @@
+# Training variant tp (RQ1 7.18 d): the rstp reward (timeout penalty -10 = r_coll) without the random start:
+# every training episode starts at B01 (-6.5, 0, 1.2). Training only; evaluation always starts at B01.
+name: tp
+random_start: false
+timeout_penalty: 10.0

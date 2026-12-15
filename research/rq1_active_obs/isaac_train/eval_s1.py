@@ -43,6 +43,8 @@ def parse():
     p.add_argument('--alt-safety', action='store_true', help='evaluation-only altitude safety filter (default off)')
     p.add_argument('--tick-diag', action='store_true', help='write per-tick diagnostics to ticks.pt')
     p.add_argument('--full-safety', action='store_true', help='altitude + wall safety filter (default off)')
+    p.add_argument('--speed', choices=['k100', 'k125', 'k150', 'k200'], default=None,
+                   help="box speed variant (default: the checkpoint's training speed)")
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--label', default='')
     return p.parse_args()
@@ -106,7 +108,7 @@ def main():
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
     cc = ckpt['cfg']
     targs = SimpleNamespace(action=cc['action'], obsheight=cc['obsheight'], num_envs=0, seed=0,
-                            output_dir=args.output_dir)
+                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'))
     config, scenario = train_s1.compose(targs)
     from omegaconf import OmegaConf
     from isaacsim import SimulationApp
@@ -126,6 +128,7 @@ def main():
                 seeds=args.seeds, no_look_too=args.no_look_too, policy='deterministic mean action',
                 alt_safety=s1_evalopts.alt_safety_desc() if args.alt_safety else None, tick_diag=args.tick_diag,
                 safety_filter=s1_evalopts.safety_desc(safety_mode(args)), checkpoint_safety=cc.get('safety', 'none'),
+                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'),
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                 research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
                 files_sha256={p.name: train_s1.sha256(p) for p in sorted(HERE.glob('*.py'))})
@@ -186,6 +189,9 @@ def main():
                 if sel:
                     summary[f'{s}/{c}'] = summarize(sel)
         summary['shelves'] = shelves
+        vmax_box = env.box_amp.norm(dim=-1)[None] * env.box_freq.abs()              # (N, K): max |v| = |A| f
+        summary['box_speed'] = dict(speed_k=env.speed_k, max_mps=vmax_box.max(0).values.tolist(),
+                                    mean_episode_max_mps=vmax_box.mean(0).tolist())
         (args.output_dir / 'summary.json').write_text(json.dumps(summary, indent=2))
         print(json.dumps(summary), flush=True)
         print('RQ1_EVAL_COMPLETE', flush=True)

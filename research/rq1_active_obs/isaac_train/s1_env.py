@@ -116,6 +116,7 @@ class RQ1S1Env(WarehouseEnv):
         self.train_variant = tv.name
         self.random_start = bool(tv.random_start) and seeds is None        # evaluation: always the base B01
         self.reward_cfg = reward or RewardCfg(r_timeout=float(tv.timeout_penalty))
+        self.speed_k = float(config.rq1_speed.k)          # rq1_speed: frequency multipliers x k
         self.reset_on_done, self.no_look = reset_on_done, no_look
         super().__init__(cfg)
         from omni_drones.controllers import LeePositionController
@@ -217,6 +218,7 @@ class RQ1S1Env(WarehouseEnv):
             seed = self._next_seed(i)
             self.ep_seed[i] = seed
             self.box_phase[i], self.box_freq[i] = self.drawer.draw(seed)
+            self.box_freq[i] *= self.speed_k
         n = len(ids)
         self.tick[ids] = 0
         self._move_boxes()                                       # the new episodes' boxes at t = 0
@@ -435,4 +437,5 @@ class RQ1S1Env(WarehouseEnv):
                     yaw_lead_max=self.yaw_lead, box_collision_band=self.band,
                     reward=asdict(self.reward_cfg), no_look=self.no_look if isinstance(self.no_look, bool) else 'mask', start=self.start.tolist(),
                     goal=self.goal.tolist(), tolerance=self.radius, padding=self.pad, bounds=self.bounds,
-                    max_episode_time_s=self.t_max, train_variant=self.train_variant, random_start=self.random_start)
+                    max_episode_time_s=self.t_max, train_variant=self.train_variant, random_start=self.random_start,
+                    speed=self.bench_config.rq1_speed.name, speed_k=self.speed_k)

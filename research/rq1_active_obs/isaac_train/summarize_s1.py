@@ -70,6 +70,16 @@ def runner_oob_kind(e):
     return 'ceiling' if z >= 2.2 - 0.005 else 'floor' if z <= 0.35 + 0.005 else 'side'
 
 
+def inner(name):
+    """The training directory of run NAME: NAME/NAME, or its only subdirectory with an env_log.jsonl."""
+    d = RUNS / name / name
+    if d.exists():
+        return d
+    subs = [q.parent for q in (RUNS / name).glob('*/env_log.jsonl')]
+    assert len(subs) == 1, (name, subs)
+    return subs[0]
+
+
 def learned_iteration(env_log, window=10, level=0.5):
     """First iteration whose trailing `window`-iteration (episode-weighted) training success is >= level."""
     rows = [json.loads(line) for line in open(env_log)]
@@ -112,7 +122,7 @@ def run_report(name):
     early = json.loads((RUNS / name / 'rq1_train.json').read_text()).get('early_stop')
     sh = json.loads((RUNS / f'{name}_shared' / 'summary.json').read_text())
     sh_eps = json.loads((RUNS / f'{name}_shared' / 'episodes.json').read_text())
-    run = RUNS / name / name
+    run = inner(name)
     li = learned_iteration(run / 'env_log.jsonl')
     env = [json.loads(line) for line in open(run / 'env_log.jsonl')]
     tail = [r for r in env[-50:] if r['succ'] is not None]
@@ -149,7 +159,7 @@ def training(names):
           'timeout rate by iterations 0-99, 100-199, ... (%) | success rate, same windows (%) | early stop |')
     print('|---|---|---|---|---|---|---|---|')
     for name in expand(names):
-        run = RUNS / name / name
+        run = inner(name)
         env = [json.loads(line) for line in open(run / 'env_log.jsonl')]
         meta = json.loads((RUNS / name / 'rq1_train.json').read_text())
         hist = [0] * 5

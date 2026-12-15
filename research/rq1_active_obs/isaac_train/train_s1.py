@@ -53,7 +53,9 @@ def parse():
     p.add_argument('mode', choices=['smoke', 'bench', 'train', 'check'])
     p.add_argument('--action', choices=['rq1_yaw', 'shared'], default='rq1_yaw')
     p.add_argument('--obsheight', choices=['h044', 'h100', 'h240'], default='h044')
-    p.add_argument('--train', choices=['base', 'rs', 'rstp'], default='base',
+    p.add_argument('--speed', choices=['k100', 'k125', 'k150', 'k200'], default='k100',
+                   help='box speed variant (rq1_speed): frequency multipliers x k')
+    p.add_argument('--train', choices=['base', 'rs', 'rstp', 'tp'], default='base',
                    help='training variant (rq1_train group); evaluation always uses base')
     p.add_argument('--safety', choices=['none', 'full'], default='none',
                    help='full: the s1_evalopts altitude + wall safety filter inside the training env (default none)')
@@ -81,7 +83,7 @@ def compose(args):
     with initialize_config_dir(config_dir=str(ROOT / 'benchmark/config'), version_base=None):
         config = hydra_compose(config_name='rq1_s1', overrides=[
             'scenario=warehouse_single', f'rq1_action={args.action}', f'rq1_obsheight={args.obsheight}',
-            f"rq1_train={getattr(args, 'train', 'base')}"])
+            f"rq1_train={getattr(args, 'train', 'base')}", f"rq1_speed={getattr(args, 'speed', None) or 'k100'}"])
     OmegaConf.set_struct(config, True)
     OmegaConf.set_struct(config.method, False)
     scenario = resolve(config)            # shared check: canonical scenario geometry and trajectories
@@ -150,6 +152,7 @@ class VecEnv:
         now = time.time()
         n = len(recs)
         frac = lambda k: sum(r['outcome'] == k for r in recs) / n if n else None
+        kind = lambda k: sum(r['oob_kind'] == k for r in recs) / n if n else None
         mean = lambda xs: sum(xs) / len(xs) if xs else None
         succ = [r['time_s'] for r in recs if r['outcome'] == 'success']
         draws, self.env.start_draws = self.env.start_draws, []
@@ -167,7 +170,7 @@ class VecEnv:
                    wall=now - self.t0, seed_next=getattr(self.env, 'seed_next', None),
                    start_drawn=len(sx), start_x_mean=mean(sx),
                    start_at_base=(sum(abs(x - START_BASE_X) < 1e-3 for x in sx) / len(sx) if sx else None),
-                   start_x_hist=hist)
+                   start_x_hist=hist, oob_ceiling=kind('ceiling'), oob_floor=kind('floor'), oob_side=kind('side'))
         self.t_window = now
         self.any_success |= bool(rec['succ'])
         if self.log:
@@ -181,7 +184,8 @@ class VecEnv:
 def cond_name(args):
     train = getattr(args, 'train', 'base')
     return (f"s1_{'yaw' if args.action == 'rq1_yaw' else 'fix'}_{args.obsheight}" + ('' if train == 'base' else f'_{train}')
-            + ('_safe' if getattr(args, 'safety', 'none') == 'full' else ''))
+            + ('_safe' if getattr(args, 'safety', 'none') == 'full' else '')
+            + ('' if (getattr(args, 'speed', None) or 'k100') == 'k100' else f'_{args.speed}'))
 
 
 def build_env(args, config, scenario, **kw):
@@ -206,7 +210,7 @@ def checkpoint_cfg(env, args):
                 act_dim=env.act_dim, action=args.action, obsheight=args.obsheight, box_dims=d['box_dims'],
                 box_center=d['box_center'], box_amplitude=d['box_amplitude'], decision_ticks=d['decision_ticks'],
                 yaw_rate_max=d['yaw_rate_max'], yaw_lead_max=d['yaw_lead_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
-                train=d['train_variant'], random_start=d['random_start'], safety=getattr(args, 'safety', 'none'),
+                train=d['train_variant'], random_start=d['random_start'], safety=getattr(args, 'safety', 'none'), speed=d['speed'], speed_k=d['speed_k'],
                 head_unlock=list(HEAD_UNLOCK) if args.action == 'rq1_yaw' else None)
 
 
@@ -465,6 +469,7 @@ def main():
     OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
     provenance = dict(label=args.label, argv=sys.argv, mode=args.mode, action=args.action, obsheight=args.obsheight,
                       train=args.train, stop_zero_success_at=args.stop_zero_success_at, safety=args.safety,
+                      speed=args.speed,
                       num_envs=args.num_envs, seed=args.seed,
                       shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                       research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
