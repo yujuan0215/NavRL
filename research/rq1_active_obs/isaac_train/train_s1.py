@@ -55,6 +55,8 @@ def parse():
     p.add_argument('--obsheight', choices=['h044', 'h100', 'h240'], default='h044')
     p.add_argument('--train', choices=['base', 'rs', 'rstp'], default='base',
                    help='training variant (rq1_train group); evaluation always uses base')
+    p.add_argument('--safety', choices=['none', 'full'], default='none',
+                   help='full: the s1_evalopts altitude + wall safety filter inside the training env (default none)')
     p.add_argument('--stop-zero-success-at', type=int, default=0,
                    help='pilot early stop: stop at this iteration if training success has been 0 throughout (0: off)')
     p.add_argument('--hold-z', type=float, default=2.10, help='check mode: altitude-hold target (m)')
@@ -178,7 +180,8 @@ class VecEnv:
 
 def cond_name(args):
     train = getattr(args, 'train', 'base')
-    return f"s1_{'yaw' if args.action == 'rq1_yaw' else 'fix'}_{args.obsheight}" + ('' if train == 'base' else f'_{train}')
+    return (f"s1_{'yaw' if args.action == 'rq1_yaw' else 'fix'}_{args.obsheight}" + ('' if train == 'base' else f'_{train}')
+            + ('_safe' if getattr(args, 'safety', 'none') == 'full' else ''))
 
 
 def build_env(args, config, scenario, **kw):
@@ -203,7 +206,7 @@ def checkpoint_cfg(env, args):
                 act_dim=env.act_dim, action=args.action, obsheight=args.obsheight, box_dims=d['box_dims'],
                 box_center=d['box_center'], box_amplitude=d['box_amplitude'], decision_ticks=d['decision_ticks'],
                 yaw_rate_max=d['yaw_rate_max'], yaw_lead_max=d['yaw_lead_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
-                train=d['train_variant'], random_start=d['random_start'],
+                train=d['train_variant'], random_start=d['random_start'], safety=getattr(args, 'safety', 'none'),
                 head_unlock=list(HEAD_UNLOCK) if args.action == 'rq1_yaw' else None)
 
 
@@ -416,6 +419,9 @@ def train_mode(args, config, scenario):
     import torch
 
     env = build_env(args, config, scenario)
+    if args.safety == 'full':
+        import s1_evalopts
+        env.lee = s1_evalopts.LeeHook(env.lee, env, mode='full')
     cond = cond_name(args)
     run_dir = args.output_dir / f'{cond}_s{args.seed}'
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -458,7 +464,7 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=False)
     OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
     provenance = dict(label=args.label, argv=sys.argv, mode=args.mode, action=args.action, obsheight=args.obsheight,
-                      train=args.train, stop_zero_success_at=args.stop_zero_success_at,
+                      train=args.train, stop_zero_success_at=args.stop_zero_success_at, safety=args.safety,
                       num_envs=args.num_envs, seed=args.seed,
                       shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                       research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),

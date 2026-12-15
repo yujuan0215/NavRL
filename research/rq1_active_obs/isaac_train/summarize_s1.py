@@ -11,9 +11,10 @@
 import argparse
 import csv
 import json
+import os
 from pathlib import Path
 
-RUNS = Path(__file__).resolve().parent / 'runs'
+RUNS = Path(os.environ.get('RQ1_RUNS', Path(__file__).resolve().parent / 'runs'))   # RQ1_RUNS=runs_best for 7.17
 
 
 def gpu_peak(path):
@@ -79,6 +80,31 @@ def learned_iteration(env_log, window=10, level=0.5):
     return None
 
 
+RETREAT_M, RETREAT_BEFORE_X = 1.0, -2.0
+
+
+def retreats(name, set_='heldout', cond='normal'):
+    """Hesitate-and-back-off episodes: before first reaching x = -2, the drone moved back toward the base (-x) by more
+    than 1 m from the furthest x it had reached (per-decision trajectory of the eval run)."""
+    import torch
+    d = RUNS / f'{name}_eval'
+    t = torch.load(d / 'trajectories.pt', weights_only=False)
+    tr = t['traj']
+    eps = json.loads((d / 'episodes.json').read_text())
+    n = k = 0
+    for r in eps:
+        if r['set'] != set_ or r['cond'] != cond:
+            continue
+        n += 1
+        act = tr[:, r['env'], 6] > 0
+        x = tr[:int(act.sum()), r['env'], 0]
+        reach = (x >= RETREAT_BEFORE_X).nonzero()
+        x = x[:int(reach[0, 0])] if len(reach) else x
+        if len(x) and float((x.cummax(0).values - x).max()) > RETREAT_M:
+            k += 1
+    return k, n
+
+
 def run_report(name):
     """One row per run: shared runner (12 seeds), held-out 200 (normal + no_look), height, heading, junctions."""
     ev = json.loads((RUNS / f'{name}_eval' / 'summary.json').read_text())
@@ -107,7 +133,7 @@ def run_report(name):
         arrival_s=h['arrival_s'], mid_z=h['mid_z'], frac_above=h['frac_mid_above_box'],
         frac_below=h['frac_mid_below_box'], max_z=h['max_z'], mean_abs_yaw=h['mean_abs_yaw'],
         junction_approaches=j['approaches'], junction_look20=j['frac_look_20deg'],
-        junction_toward_box=j['frac_looks_toward_box_side'], shelves=ev['shelves'])
+        junction_toward_box=j['frac_looks_toward_box_side'], shelves=ev['shelves'], retreat=retreats(name))
 
 
 def expand(names):
@@ -222,8 +248,9 @@ def report(names):
     pc = lambda v: '—' if v is None else f'{100 * v:.1f}'
     print('| run | learned it | train succ (last 50 it) | shared 12: succ / static / box / oob (ceil, floor) / timeout | '
           'held-out 200: succ / shelf / box / ceil / floor / side / timeout (%) | no_look succ held-out (%) | '
-          'arrival s | mid z | mid above / below band (%) | mean abs yaw (rad) | junction look >20° / toward box (%) |')
-    print('|---|---|---|---|---|---|---|---|---|---|---|')
+          'arrival s | mid z | mid above / below band (%) | mean abs yaw (rad) | junction look >20° / toward box (%) | '
+          'back off > 1 m before x=-2 (held-out) |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|---|')
     for r in rows:
         n = r['shared_n']
         cnt = lambda k: round(r[k] * n)
@@ -234,7 +261,8 @@ def report(names):
               f"{pc(r['ho_succ'])} / {pc(r['ho_shelf'])} / {pc(r['ho_box'])} / {pc(r['ho_oob_ceiling'])} / "
               f"{pc(r['ho_oob_floor'])} / {pc(r['ho_oob_side'])} / {pc(r['ho_timeout'])} | {pc(r['ho_nolook_succ'])} | "
               f"{f(r['arrival_s'], 1)} | {f(r['mid_z'])} | {pc(r['frac_above'])} / {pc(r['frac_below'])} | "
-              f"{f(r['mean_abs_yaw'])} | {pc(r['junction_look20'])} / {pc(r['junction_toward_box'])} |")
+              f"{f(r['mean_abs_yaw'])} | {pc(r['junction_look20'])} / {pc(r['junction_toward_box'])} | "
+              f"{r['retreat'][0]}/{r['retreat'][1]} |")
     over = [(r['name'], r['shelves']['decisions_with_xy_over_a_shelf'], r['shelves']['max_z_any']) for r in rows]
     if rows:
         s = rows[0]['shelves']

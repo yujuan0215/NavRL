@@ -2,7 +2,8 @@
 # Run train_s1.py (or eval_s1.py) in a fresh, private container of the verified Isaac Sim 5.1 image.
 #
 #   bash run_train.sh NAME SCRIPT MODE [args...]
-#     NAME    output directory under research/rq1_active_obs/isaac_train/runs/ (must not exist)
+#     NAME    output directory under research/rq1_active_obs/isaac_train/runs/ (must not exist;
+#             RQ1_OUT_ROOT=<dir> writes and reads checkpoints there instead)
 #     SCRIPT  train_s1.py | eval_s1.py | run_s1_shared.py
 #     MODE    train_s1.py: smoke | bench | check | train ; eval_s1.py, run_s1_shared.py: eval
 #   e.g. bash run_train.sh bench_n256 train_s1.py bench --num-envs 256
@@ -20,7 +21,7 @@ INTEG="$(git -C "$HERE" rev-parse --show-toplevel)"
 SHARED_COMMIT=384d6bcc4863e8d7c192d4ba9691f5e553488fbc
 IMAGE=sha256:edf574f84f0d1faaf2947da1613d7e8fb2085a64e4cb20d1bf8267380ae602e0   # isaac-sim-5.1-omnidrones:gui-navrl
 LAB=${ISAACLAB:-/home/r14922114/Desktop/isaacsim-workspace/IsaacLab}
-OUT_ROOT="$HERE/runs"
+OUT_ROOT=${RQ1_OUT_ROOT:-$HERE/runs}             # runs_best/ for queue_best.sh
 INPUTS=${RQ1_INPUTS:-$OUT_ROOT}                 # checkpoints for eval_s1.py, mounted read-only at /inputs
 STAGE_ROOT=${RQ1_STAGE:-${TMPDIR:-/tmp}/rq1-stage-$(id -un)}
 TIMEOUT=${RQ1_TIMEOUT:-36000}

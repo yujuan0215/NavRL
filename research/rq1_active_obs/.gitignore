@@ -5,3 +5,4 @@ __pycache__/
 isaac_train/runs/
 isaac_train/runs_prelim/
 isaac_train/runs_incomplete/
+isaac_train/runs_best/
