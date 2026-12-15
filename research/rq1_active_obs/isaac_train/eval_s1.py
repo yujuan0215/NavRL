@@ -7,6 +7,8 @@ The action variant and box height come from the checkpoint cfg. Seeds: shared = 
 evaluation seeds), heldout = 20000-20199; training seeds start at 1e8 (s1_env.TRAIN_SEED_STRIDE), so both sets
 are outside training. --no-look-too adds a copy of every seed with the no_look counterfactual (slots outside
 +-80 deg of the goal direction removed; depth unchanged).
+Evaluation-only options (s1_evalopts.py, off by default): --alt-safety applies the altitude safety filter between
+the policy and Lee every tick; --tick-diag also writes ticks.pt (per-tick command / velocity / nearest box).
 Writes episodes.json (one row per episode) and summary.json (per seed set and condition).
 """
 import argparse
@@ -21,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import train_s1   # noqa: E402  (puts the shared benchmark on sys.path)
+import s1_evalopts  # noqa: E402
 
 SEED_SETS = {'shared': list(range(10000, 10012)), 'heldout': list(range(20000, 20200))}
 
@@ -31,6 +34,8 @@ def parse():
     p.add_argument('--checkpoint', required=True)
     p.add_argument('--seeds', default='shared,heldout')
     p.add_argument('--no-look-too', action='store_true')
+    p.add_argument('--alt-safety', action='store_true', help='evaluation-only altitude safety filter (default off)')
+    p.add_argument('--tick-diag', action='store_true', help='write per-tick diagnostics to ticks.pt')
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--label', default='')
     return p.parse_args()
@@ -112,6 +117,7 @@ def main():
     meta = dict(label=args.label, argv=sys.argv, checkpoint=args.checkpoint,
                 checkpoint_sha256=train_s1.sha256(args.checkpoint), checkpoint_cfg=cc, cond=ckpt.get('cond'),
                 seeds=args.seeds, no_look_too=args.no_look_too, policy='deterministic mean action',
+                alt_safety=s1_evalopts.alt_safety_desc() if args.alt_safety else None, tick_diag=args.tick_diag,
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                 research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
                 files_sha256={p.name: train_s1.sha256(p) for p in sorted(HERE.glob('*.py'))})
@@ -128,6 +134,10 @@ def main():
         pol.load_state_dict(ckpt['state'], strict=True)
         pol.eval()
         N = env.num_envs
+        hook = None
+        if args.alt_safety or args.tick_diag:
+            hook = s1_evalopts.LeeHook(env.lee, env, alt=args.alt_safety, diag=args.tick_diag)
+            env.lee = hook
         env.traj_log = []
         h = pol.init_h(N, dev)
         first = torch.ones(N, dtype=torch.bool, device=dev)
@@ -157,6 +167,9 @@ def main():
         torch.save(dict(traj=traj, columns=['x', 'y', 'z', 'yaw', 'box0_y', 'box1_y', 'active'], seeds=seeds,
                         conds=conds), args.output_dir / 'trajectories.pt')
         assert [r['env'] for r in rows] == list(range(N)) and all(r['seed'] == seeds[r['env']] for r in rows)
+        if hook is not None and hook.rows:
+            torch.save(dict(ticks=torch.stack(hook.rows).cpu(), columns=s1_evalopts.TICK_COLUMNS, seeds=seeds,
+                            conds=conds, dt=env.dt), args.output_dir / 'ticks.pt')
         (args.output_dir / 'episodes.json').write_text(json.dumps(rows, indent=1))
         summary = {}
         for s in dict.fromkeys(sets):

@@ -10,6 +10,8 @@ Runs the unmodified shared run_missions (warehouse_single, seeds 10000-10011, ev
    passes none, so Lee holds the current yaw); fixed-head checkpoints use the unmodified _step.
 3. Evaluator-side diagnostics from simulator truth, never given to the policy: per-tick trajectory, minimum
    clearance to unpadded shelves / boxes (box dims), mid-section altitude, band fractions, heading.
+4. --alt-safety (evaluation-only, default off): the altitude safety filter of s1_evalopts.py on the commanded vz,
+   every tick between the controller (after the shared limit_velocity) and Lee.
 """
 import argparse
 import gzip
@@ -32,10 +34,11 @@ def parse():
     p.add_argument('--checkpoint', required=True)
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--label', default='')
+    p.add_argument('--alt-safety', action='store_true', help='evaluation-only altitude safety filter (default off)')
     return p.parse_args()
 
 
-def install(config, ckpt_cfg, output_dir):
+def install(config, ckpt_cfg, output_dir, alt=False):
     import torch
     from tensordict import TensorDict
     import mission_runner
@@ -52,6 +55,15 @@ def install(config, ckpt_cfg, output_dir):
             motors = flight(ego, target_vel=velocities, target_yaw=target)
             return env.step(TensorDict({'agents': {'action': motors}}, env.batch_size))['next']
         mission_runner._step = _step
+    if alt:
+        from s1_evalopts import alt_safety
+        inner_step = mission_runner._step
+
+        def _step_alt(env, flight, ego, velocities):
+            v = velocities.clone()
+            v[..., 2] = alt_safety(velocities[..., 2], ego[..., 2].reshape(velocities[..., 2].shape))
+            return inner_step(env, flight, ego, v)
+        mission_runner._step = _step_alt
 
     from s1_env import box_geometry
     center, amplitude, dims = (torch.tensor(v) for v in box_geometry(config))
@@ -146,6 +158,7 @@ def main():
                 checkpoint_sha256=train_s1.sha256(args.checkpoint), checkpoint_cfg=cc, cond=ckpt.get('cond'),
                 runner='benchmark/mission_runner.run_missions (shared, 384d6bc)', method='s1_adapter:create',
                 env_replaced=cc['obsheight'] != 'h044', step_passes_target_yaw=cc['action'] == 'rq1_yaw',
+                alt_safety=__import__('s1_evalopts').alt_safety_desc() if args.alt_safety else None,
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'), research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
                 files_sha256={p.name: train_s1.sha256(p) for p in sorted(HERE.glob('*.py'))})
     (args.output_dir / 'rq1_shared_eval.json').write_text(json.dumps(meta, indent=2))
@@ -166,7 +179,7 @@ def main():
                                 scenario='warehouse_single')
         cfg = train_s1.shared_run.navrl_runtime_config(rargs, config)
         train_s1.shared_run.record_actuator(runtime, rargs)
-        band, env_name = install(config, cc, args.output_dir)
+        band, env_name = install(config, cc, args.output_dir, alt=args.alt_safety)
         meta.update(box_collision_band=band, env_class=env_name)
         (args.output_dir / 'rq1_shared_eval.json').write_text(json.dumps(meta, indent=2))
         run_missions(rargs, cfg, config, None, runtime, scenario)

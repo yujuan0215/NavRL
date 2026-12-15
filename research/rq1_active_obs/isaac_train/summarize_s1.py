@@ -5,6 +5,8 @@
   ~/miniforge3/bin/python summarize_s1.py report NAME [NAME ...]      (NAME = s1_{yaw|fix}_{h}[_variant]_s<seed>; or 'all')
   ~/miniforge3/bin/python summarize_s1.py training NAME [NAME ...]    (start-x distribution, timeout rate over training)
   ~/miniforge3/bin/python summarize_s1.py traj NAME [NAME ...]        (junctions: wait in front, or time the crossing)
+  ~/miniforge3/bin/python summarize_s1.py ceiling EVAL_RUN            (ceiling exits; eval run made with --tick-diag)
+  ~/miniforge3/bin/python summarize_s1.py altcmp BASE ALT             (altitude filter off / on; BASE_eval, ALT_eval, *_shared)
 """
 import argparse
 import csv
@@ -233,9 +235,117 @@ def report(names):
     return rows
 
 
+def where(x, y):
+    """Location label: inside a cross-aisle (x = -2 / +2, open between shelf ends +-0.8 m) or the gap to the next one."""
+    for cx in (-2.0, 2.0):
+        if abs(x - cx) <= 0.8:
+            return f'in cross-aisle x={cx:+.0f}'
+    ahead = [cx - 0.8 - x for cx in (-2.0, 2.0) if cx - 0.8 > x]
+    behind = [x - cx - 0.8 for cx in (-2.0, 2.0) if cx + 0.8 < x]
+    if ahead and (not behind or min(ahead) <= min(behind)):
+        return f'{min(ahead):.1f} m before cross-aisle x={[c for c in (-2.0, 2.0) if c - 0.8 > x][0]:+.0f}'
+    return f'{min(behind):.1f} m past cross-aisle x={[c for c in (-2.0, 2.0) if c + 0.8 < x][-1]:+.0f}'
+
+
+def ceiling(eval_name, n_show=3, window_s=1.0):
+    """Ceiling exits of the held-out (normal) episodes of an eval run made with --tick-diag (ticks.pt)."""
+    import torch
+    d = RUNS / eval_name
+    t = torch.load(d / 'ticks.pt', weights_only=False)
+    T, cols, dt = t['ticks'], t['columns'], t['dt']
+    c = {k: i for i, k in enumerate(cols)}
+    eps = json.loads((d / 'episodes.json').read_text())
+    held = [r for r in eps if r['set'] == 'heldout' and r['cond'] == 'normal']
+    ceil = [r for r in held if r['outcome'] == 'oob' and r['oob_kind'] == 'ceiling']
+    print(f'{eval_name}: {len(ceil)} ceiling exits of {len(held)} held-out episodes')
+    w = round(window_s / dt)
+    print(f'| seed | t end s | exit (x, y, z) | where | vz cmd last {window_s:g} s mean / max | vz actual mean / max | '
+          'climb start (last z<1.6) s before | nearest box: min clearance m (box) | box moving toward drone (% of window) | '
+          'max box closing speed m/s | vy actual mean abs |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|')
+    rows = []
+    for r in ceil:
+        e, n = r['env'], r['ticks']
+        seg = T[max(n - w, 0):n, e]
+        z = T[:n, e, c['z']]
+        low = (z < 1.6).nonzero()
+        climb = (n - 1 - int(low[-1, 0])) * dt if len(low) else None
+        k = int(seg[:, c['near_clear']].argmin())
+        row = dict(seed=r['seed'], t=r['time_s'], final=r['final'], where=where(*r['final'][:2]),
+                   vzc=(float(seg[:, c['vz_cmd']].mean()), float(seg[:, c['vz_cmd']].max())),
+                   vz=(float(seg[:, c['vz']].mean()), float(seg[:, c['vz']].max())), climb=climb,
+                   clear=float(seg[k, c['near_clear']]), box=int(seg[k, c['near_box']]),
+                   toward=float(seg[:, c['box_toward']].mean()), closing=float(seg[:, c['box_closing']].max()),
+                   vy=float(seg[:, c['vy']].abs().mean()))
+        rows.append(row)
+        print(f"| {row['seed']} | {row['t']:.1f} | ({row['final'][0]:.2f}, {row['final'][1]:.2f}, {row['final'][2]:.2f}) | "
+              f"{row['where']} | {row['vzc'][0]:.2f} / {row['vzc'][1]:.2f} | {row['vz'][0]:.2f} / {row['vz'][1]:.2f} | "
+              f"{'—' if climb is None else f'{climb:.1f}'} | {row['clear']:.2f} ({row['box']}) | {100 * row['toward']:.0f} | "
+              f"{row['closing']:.2f} | {row['vy']:.2f} |")
+    if not rows:
+        return rows
+    m = lambda k, f=lambda v: v: sum(f(r[k]) for r in rows) / len(rows)
+    near = [r for r in rows if r['clear'] < 1.0]
+    print(f"\nmean: vz cmd {m('vzc', lambda v: v[0]):.2f} (max {m('vzc', lambda v: v[1]):.2f}), vz actual "
+          f"{m('vz', lambda v: v[0]):.2f}; nearest box < 1.0 m in the last {window_s:g} s: {len(near)}/{len(rows)}; "
+          f"box moving toward the drone at some point: {sum(r['toward'] > 0 for r in rows)}/{len(rows)}; "
+          f"climbing (mean vz cmd > 0.1) with a box < 1.0 m: {sum(r['clear'] < 1.0 and r['vzc'][0] > 0.1 for r in rows)}/{len(rows)}")
+    from collections import Counter
+    print('where:', dict(Counter(r['where'].split(' m ')[-1] if ' m ' in r['where'] else r['where'] for r in rows)))
+    # same window statistics for the successful episodes, at their closest box approach
+    succ = [r for r in held if r['outcome'] == 'success']
+    if succ:
+        peak = []
+        for r in succ:
+            e, n = r['env'], r['ticks']
+            seg = T[:n, e]
+            k = int(seg[:, c['near_clear']].argmin())
+            peak.append((float(seg[max(k - w, 0):k + 1, c['vz_cmd']].mean()), float(seg[:n, c['z']].max())))
+        print(f'successful episodes ({len(succ)}): mean vz cmd in the {window_s:g} s before the closest box approach '
+              f'{sum(a for a, _ in peak) / len(peak):.2f}; mean max z {sum(b for _, b in peak) / len(peak):.2f} m')
+    # representative z(t)
+    show = sorted(rows, key=lambda r: r['t'])
+    show = [show[0], show[len(show) // 2], show[-1]][:n_show] if len(show) >= 3 else show
+    for r in show:
+        e = next(x['env'] for x in ceil if x['seed'] == r['seed'])
+        n = next(x['ticks'] for x in ceil if x['seed'] == r['seed'])
+        pts = []
+        for back in (3.0, 2.5, 2.0, 1.5, 1.0, 0.5, 0.0):
+            i = max(n - 1 - round(back / dt), 0)
+            v = T[i, e]
+            pts.append(f"t-{back:.1f}s: z {v[c['z']]:.2f} vz_cmd {v[c['vz_cmd']]:+.2f} vz {v[c['vz']]:+.2f} "
+                       f"x {v[c['x']]:.2f} y {v[c['y']]:.2f} box{int(v[c['near_box']])} {v[c['near_clear']]:.2f} m")
+        print(f"\nseed {r['seed']} ({r['where']}):\n  " + '\n  '.join(pts))
+    return rows
+
+
+def altcmp(base, alt):
+    """Side by side: eval runs (shared 12 + held-out 200) and shared-runner runs, without / with --alt-safety."""
+    pc = lambda v: '—' if v is None else f'{100 * v:.1f}'
+    print('| seeds | altitude filter | success | shelf | box | ceiling | floor | side | timeout | mean arrival s |')
+    print('|---|---|---|---|---|---|---|---|---|---|')
+    for key in ('heldout/normal', 'shared/normal'):
+        for label, name in (('off', base), ('on', alt)):
+            h = json.loads((RUNS / f'{name}_eval' / 'summary.json').read_text())[key]
+            arr_s = '—' if h['arrival_s'] is None else f"{h['arrival_s']:.1f}"
+            print(f"| {key.split('/')[0]} ({h['n']}) | {label} | {pc(h['success'])} | {pc(h['shelf'])} | {pc(h['box'])} | "
+                  f"{pc(h['oob_ceiling'])} | {pc(h['oob_floor'])} | {pc(h['oob_side'])} | {pc(h['timeout'])} | "
+                  f"{arr_s} |")
+    for label, name in (('off', base), ('on', alt)):
+        eps = json.loads((RUNS / f'{name}_shared' / 'episodes.json').read_text())
+        n = len(eps)
+        cnt = lambda f: sum(1 for e in eps if f(e))
+        arr = [e['duration_s'] for e in eps if e['mission_success']]
+        print(f"| shared runner (12) | {label} | {cnt(lambda e: e['mission_success'])}/{n} | "
+              f"{cnt(lambda e: e['static_obstacle_collision'])} | {cnt(lambda e: e['scripted_dynamic_obstacle_collision'])} | "
+              f"{cnt(lambda e: e.get('out_of_bounds_kind') == 'ceiling')} | {cnt(lambda e: e.get('out_of_bounds_kind') == 'floor')} | "
+              f"{cnt(lambda e: e.get('out_of_bounds_kind') == 'side')} | {cnt(lambda e: e['timeout'])} | "
+              f"{sum(arr) / len(arr) if arr else float('nan'):.1f} |")
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
-    p.add_argument('what', choices=['bench', 'curve', 'report', 'training', 'traj'])
+    p.add_argument('what', choices=['bench', 'curve', 'report', 'training', 'traj', 'ceiling', 'altcmp'])
     p.add_argument('names', nargs='+')
     p.add_argument('--every', type=int, default=10)
     a = p.parse_args()
@@ -247,6 +357,11 @@ if __name__ == '__main__':
         training(a.names)
     elif a.what == 'traj':
         traj(a.names)
+    elif a.what == 'ceiling':
+        for n in a.names:
+            ceiling(n)
+    elif a.what == 'altcmp':
+        altcmp(*a.names)
     else:
         for name in a.names:
             curve(name, a.every)
