@@ -7,7 +7,7 @@ import torch
 
 from layout import episode_outcomes, motion_state, segment_box
 from controllers import limit_velocity
-from sensor import legacy_depth, pattern, rotate_yaw, sense
+from sensor import angle_axes, legacy_depth, pattern, rotate_yaw, sense
 from examples.benchmark_controller import create
 
 ANGLES = SimpleNamespace(horizontal=(-80, 80, 10), vertical=(-10, 0, 10, 20))
@@ -35,6 +35,47 @@ class ProtocolTest(unittest.TestCase):
         s = math.sqrt(.5)
         rotated = rotate_yaw(self.rays, torch.tensor([[s, 0., 0., s]]))
         self.assertTrue(torch.allclose(rotated[0,33], torch.tensor([0.,1.,0.]), atol=1e-6))
+
+    def test_full_circle_rear_visibility_and_seam(self):
+        profile = SimpleNamespace(horizontal=(-180, 180, 10), vertical=ANGLES.vertical)
+        azimuth, elevation = angle_axes(profile, 'cpu')
+        self.assertEqual(azimuth.tolist(), list(range(-180, 180, 10)))
+        _, rays = pattern(profile, 'cpu')
+        self.assertEqual(rays.unique(dim=0).shape, (144, 3))
+        center = torch.tensor([[-2., 0., 0.]])
+        self.assertFalse(self.sample(center)[3].any())
+        static = torch.full((1, 144), torch.inf)
+        depth, hit, rows, valid = sense(self.origin, rays[None], static, center, center, .44, 4., 'opaque')
+        self.assertTrue(valid.item())
+        self.assertEqual(rows[0, 0, :3].tolist(), [-2., 0., 0.])
+        occluded = sense(self.origin, rays[None], torch.where(hit, 1., static),
+                         center, center, .44, 4., 'opaque')
+        self.assertFalse(occluded[3].any())
+        packed = legacy_depth(depth.reshape(36, 4), 4., profile)
+        self.assertGreater(packed[18, 1], 0.)
+        self.assertEqual(packed[0, 1], 0.)
+
+        # A non-centered fan and a changed elevation count invalidate the demo's old indices.
+        grid = SimpleNamespace(horizontal=(-30, 90, 15), vertical=(0, 10))
+        azimuth, elevation = angle_axes(grid, 'cpu')
+        depth = torch.full((9, 2), 4.)
+        depth[2, 0] = .5
+        controller = create({})
+        action = controller(dict(depth=depth, azimuth_deg=azimuth, elevation_deg=elevation,
+                                 ego=torch.zeros(13), goal=torch.tensor([1., 0., 0.])))
+        self.assertTrue((action == 0).all())
+
+    def test_checkpoint_grid_mismatches(self):
+        for horizontal, vertical, shape in (
+            ((-180, 180, 5), ANGLES.vertical, (72, 4)),
+            ((-80, 80, 10), (-15, 0, 10, 20), (17, 4)),
+            ((-80, 80, 10), (0., 10.), (17, 2)),
+        ):
+            cfg = SimpleNamespace(horizontal=horizontal, vertical=vertical)
+            with self.subTest(grid=cfg), self.assertRaisesRegex(ValueError, 'legacy PPO checkpoint'):
+                legacy_depth(torch.ones(shape), 4., cfg)
+        with self.assertRaisesRegex(ValueError, 'does not match sensor grid'):
+            legacy_depth(torch.ones(36, 4), 4., ANGLES)
 
     def test_clear_partial_and_static_occlusion(self):
         center = [[2.,0.,0.]]

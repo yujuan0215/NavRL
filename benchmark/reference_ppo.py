@@ -9,6 +9,16 @@ from torchrl.envs.transforms import CatTensors
 from utils import ValueNorm, make_mlp, IndependentNormal, Actor, GAE, make_batch, IndependentBeta, BetaActor, vec_to_world
 
 
+def load_checkpoint(policy, checkpoint, device):
+    weights = torch.load(checkpoint, map_location=device, weights_only=True)
+    try:
+        policy.load_state_dict(weights, strict=True)
+    except (RuntimeError, TypeError) as exc:
+        raise ValueError(
+            f'PPO checkpoint {checkpoint} is incompatible with the reference policy. '
+            f'Use weights for the reference architecture or load them in a custom controller.\n{exc}'
+        ) from exc
+
 
 class PPO(TensorDictModuleBase):
     def __init__(self, cfg, observation_spec, action_spec, device):

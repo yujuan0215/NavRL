@@ -47,7 +47,8 @@ Import the actual sensor and scenario helpers for a compatible PyTorch pipeline,
 
 ```bash
 # Sensor and scenario helpers
-git restore --source="$SHARED_COMMIT" --worktree --overlay -- benchmark/sensor.py benchmark/layout.py
+git restore --source="$SHARED_COMMIT" --worktree --overlay -- \
+  benchmark/sensor.py benchmark/sensor_config.py benchmark/layout.py
 
 # Minimal velocity-envelope adoption
 git restore --source="$SHARED_COMMIT" --worktree --overlay -- benchmark/controllers.py benchmark/layout.py benchmark/config/limits/reference.yaml
@@ -74,7 +75,7 @@ Worktree-only restore can create untracked files. Review them directly, then sta
 | `benchmark/config/limits/reference.yaml`, `benchmark/config/simulation/reference.yaml` | World-velocity envelope and simulator/timing settings used by the runner and environment. | **Direct** values, **adapt** application at the action and physics boundaries. Different command saturation or time bases can change trained behavior. |
 | `benchmark/config/scenario/reference.yaml`, `benchmark/config/evaluation/reference.yaml` | Warehouse geometry, scripted motion and terminal thresholds, plus the pilot seeds and evaluation defaults. Uses the realized case bank, reset and scoring wired by the runner and warehouse. | **Direct** data, **adapt** scene creation, reset and metric mapping. Eval-only changes do not alter checkpoint structure. They can shift the task distribution and comparability. |
 | `benchmark/config/rule/reference.yaml` | Settings for the reference rule policy and its candidate commands. | **Reference** for other methods. Use with the matching rule controller, without imposing its discrete candidates on learned policies. |
-| `benchmark/sensor.py` | PyTorch ray grid, yaw rotation, AABB intersections, nearest-hit depth, dynamic visibility and legacy depth packing. `sense` expects world ray inputs, static hit distances and a nonempty batch of moving boxes with the shared width. `legacy_depth` assumes the historical angular grid. | **Direct** ray and geometry helpers on matching tensors. **Adapt** input/output binding to the simulator and the actor. A zero-moving-box scene needs explicit handling in the caller. Compare depth encoding, feature layout and visibility before running old weights. |
+| `benchmark/sensor.py`, `benchmark/sensor_config.py` | LiDAR grid validation and generation, yaw rotation, AABB intersections, nearest-hit depth, dynamic visibility and PPO depth packing. `sense` expects world ray inputs, static hit distances and a batch of moving boxes with the shared width. `legacy_depth` checks the azimuth and elevation mapping against the PPO grid. | **Direct** ray and geometry helpers on matching tensors. **Adapt** input/output binding to the simulator and the actor. Compare depth encoding, feature layout and visibility before running old weights. |
 | `benchmark/layout.py` | Swept segment-box tests, obstacle motion and terminal predicates. The math helpers use PyTorch tensors. `configure` populates module globals from the shared config. | **Direct** math helpers. **Adapt** configuration and imports for environment reuse. Configure before importing `warehouse_env.py` and avoid rebinding the globals to another active scene. Scenario or terminal changes affect evaluation comparisons and may affect the training distribution. |
 | `benchmark/controllers.py` | PyTorch velocity clamp and reference rule policy. Imports sibling `layout`. `RuleController` also needs configured layout and matching observation fields. | **Direct** clamp with its sibling import and world-velocity contract. **Reference** rule policy unless adopting that exact method. Compare applied commands before treating a checkpoint as behaviorally compatible. |
 | `benchmark/navrl_visibility.py` | Historical visibility adapter using simulator state, the legacy center-based mask, PyTorch, Isaac Lab ray casting, Warp and the NavRL `utils` module. | **Adapt** only for a matching historical environment and actor input contract. For canonical nearest-ray visibility reuse `benchmark/sensor.py`. Moving between these protocols can change policy inputs without changing tensor sizes. |
@@ -131,7 +132,7 @@ benchmark/compat/isaac-training/third_party/OmniDrones/omni_drones/views/__init_
 
 </details>
 
-The environment and evaluator currently share simulator startup, layout initialization and imports. For a different backend, reuse the tested sensor and layout functions and the shared data first. If several members need a standalone evaluator or a registry of independently configured scenes, discuss an explicit config argument and a simulator-independent episode-record interface before extracting anything.
+The environment and evaluator share simulator startup, layout initialization and imports. For a different backend, reuse the tested sensor and layout functions and the shared data first.
 
 Inspect the YAML defaults without starting Isaac Sim using an interpreter from [the Python setup instructions](#choose-a-benchmark-python-environment). This example selects the default shared native interpreter.
 
@@ -188,6 +189,40 @@ A host administrator can run the full reference validation suite from the reposi
 The reference evaluator accepts `--scenario-bank <file>` and saves `benchmark.yaml`, `resolved.yaml`, `runtime.json`, `scenario_bank.json`, and `episodes.json`. Full `eval` also writes `summary.json`. The existing PPO checkpoint requires the reference policy structure. Canonical input to historical weights is a zero-shot check. Use only trusted checkpoints.
 
 For runtime installation and portability, see the [Docker runbook](DOCKER_VALIDATION_RUNBOOK.md). The optional native installer is [`scripts/setup_benchmark_env.sh`](../scripts/setup_benchmark_env.sh). Native simulator execution has separate verification limits; check imports and simulator startup in the chosen environment before relying on it.
+
+## Sensor ablations with YAML profiles
+
+Run from the repository root with the configuration interpreter described below. `--config` takes the name of a top-level YAML file under `benchmark/config/`, without the extension. The default is `benchmark`. To author a research profile, inherit `benchmark` through Hydra, put `_self_` last in the defaults list, and set your sensor values in the same file. See the [360° profile](../benchmark/config/research_360.yaml). An explicit `--scenario` replaces the Hydra scenario selection. Each `--override key=value` applies after composition.
+
+```bash
+"$NAVRL_CONFIG_PY" -B benchmark/run.py validate --scenario warehouse_single
+"$NAVRL_CONFIG_PY" -B benchmark/run.py validate --config research_160 --scenario warehouse_single
+"$NAVRL_CONFIG_PY" -B benchmark/run.py validate --config research_360 --scenario warehouse_single
+"$NAVRL_CONFIG_PY" -B benchmark/run.py validate --config research_360 --scenario warehouse_single \
+  --override 'sensor.horizontal=[-180,180,5]' --override sensor.max_range=6
+```
+
+| Profile | Azimuths | Native depth and hit shape | Rays |
+| --- | --- | --- | --- |
+| `benchmark`, `research_160` | −80° to +80° in 10° increments | (17, 4) | 68 |
+| `research_360` | −180° to +170° in 10° increments | (36, 4) | 144 |
+
+`sensor.horizontal` takes `[start, stop, interval]` in degrees. The positive interval must divide the span, which can be up to 360°. Partial fans include the last angle. Full circles omit the final angle because it duplicates the first. `sensor.vertical` takes increasing angles strictly between −90° and +90°. `sensor.max_range` takes a positive finite distance in meters. All research profiles use opaque nearest-surface sensing and five dynamic slots.
+
+Local controller factories use the existing interface. Research packets also include `azimuth_deg` and `elevation_deg`, one float32 tensor per depth axis in the sensor frame. The same fields reach shared mission allocators. Controllers with fixed observation sizes should validate their inputs. The reference PPO adapter supports both example profiles via its 36 × 4 input. It requires distinct azimuth samples aligned to the 10° bins and the original elevations `[-10, 0, 10, 20]` in order. For other grids, supply a compatible policy through `--method module:factory`. Running the existing checkpoint with a new ray grid is a zero-shot transfer.
+
+`validate` prints the sensor dimensions and `evaluation_type`. Runs with an output directory save the resolved profile in `benchmark.yaml`, runtime settings in `resolved.yaml`, and the profile name, sensor metadata and evaluation type in `runtime.json`. Both example research profiles use the `custom_experiment` label. The runner labels canonical benchmark settings `canonical_benchmark` and marks the existing historical and other reference comparison variants `legacy_variant`. The protocol field describes the sensing implementation. Research profiles use `protocol: canonical`.
+
+For bounded simulator checks, run these commands in the configured Isaac Sim container from the repository root. Set `RUNS_ROOT` to a writable directory outside the checkout.
+
+```bash
+RUN_PARENT="$(mktemp -d "$RUNS_ROOT/navrl-fov.XXXXXXXX")"
+for profile in research_160 research_360; do
+  NAVRL_PYTHON=/isaac-sim/python.sh bash scripts/navrl_benchmark.sh smoke \
+    --config "$profile" --scenario warehouse_single --headless --shutdown-mode fast \
+    --output-dir "$RUN_PARENT/$profile"
+done
+```
 
 ## Choose a benchmark Python environment
 

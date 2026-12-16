@@ -8,6 +8,7 @@ from tensordict import TensorDict
 
 from placements import ARRIVAL_RADIUS_M
 from sensor import legacy_depth
+from sensor_config import DYNAMIC_SLOTS
 
 
 @dataclass(frozen=True)
@@ -56,11 +57,14 @@ def ppo_inputs(observation, sensor, direction=None):
     relative_goal = (delta / delta.norm().clamp_min(1e-6)) @ basis
     state = torch.cat((relative_goal, delta[:2].norm()[None], delta[2:3], ego[7:10] @ basis))
     raw = observation['dynamic']
+    valid = observation['dynamic_valid']
+    if raw.shape != (DYNAMIC_SLOTS, 10) or valid.shape != (DYNAMIC_SLOTS,):
+        raise ValueError(f'legacy PPO requires {DYNAMIC_SLOTS} dynamic rows of width 10 and a matching validity mask')
     relative, velocity = raw[:, :3] @ basis, raw[:, 3:6] @ basis
     slots = torch.cat((relative / relative.norm(dim=-1, keepdim=True).clamp_min(1e-6),
                        relative[:, :2].norm(dim=-1, keepdim=True), relative[:, 2:3], velocity,
                        raw[:, 6:7] / .25 - 1, raw[:, 8:9]), -1)
-    slots = torch.where(observation['dynamic_valid'][:, None], slots, 0.)
+    slots = torch.where(valid[:, None], slots, 0.)
     lidar = legacy_depth(observation['depth'][None, None], sensor.max_range, sensor)
     return TensorDict({'agents': {'observation': {
         'state': state[None], 'lidar': lidar, 'direction': direction[None, None],

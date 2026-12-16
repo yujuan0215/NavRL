@@ -15,6 +15,8 @@ from controllers import limit_velocity
 from mission import count_at_base, minimum_separation, stations_for
 from navigation import MissionView, WaypointFollower, ppo_inputs
 from planner import GlobalPlanner
+from sensor import angle_axes
+from sensor_config import DYNAMIC_SLOTS
 
 
 def _factory(specification, config):
@@ -23,18 +25,18 @@ def _factory(specification, config):
 
 
 def _ppo(config, checkpoint, device):
-    from reference_ppo import PPO
+    from reference_ppo import PPO, load_checkpoint
     from torchrl.data import CompositeSpec, UnboundedContinuousTensorSpec
 
     def continuous(*dims):
         return UnboundedContinuousTensorSpec(dims, device=device)
 
     features = CompositeSpec(state=continuous(8), lidar=continuous(1, 36, 4),
-                             direction=continuous(1, 3), dynamic_obstacle=continuous(1, 5, 10))
+                             direction=continuous(1, 3), dynamic_obstacle=continuous(1, DYNAMIC_SLOTS, 10))
     obs_spec = CompositeSpec(agents=CompositeSpec(observation=features)).expand(1)
     action_spec = CompositeSpec(agents=CompositeSpec(action=continuous(3))).expand(1)
     policy = PPO(config.algo, obs_spec, action_spec, device)
-    policy.load_state_dict(torch.load(checkpoint, map_location=device, weights_only=True), strict=True)
+    load_checkpoint(policy, checkpoint, device)
     return policy
 
 
@@ -89,7 +91,7 @@ def _controller_action(controller, policy, sensor, observation):
     return controller(observation)
 
 
-def _episode(args, config, env, flight_controller, policy, episode, td):
+def _episode(args, config, env, flight_controller, policy, episode, td, *, axes=None):
     scenario = env.scenario
     controllers = [_factory(args.method, config.method) for _ in scenario.bases] if policy is None else []
     allocators = [_factory(args.allocator, config.method) for _ in scenario.bases] if args.allocator else []
@@ -109,6 +111,8 @@ def _episode(args, config, env, flight_controller, policy, episode, td):
         station_positions = {station.station_id: station.position for station in stations}
         for i, base in enumerate(scenario.bases):
             obs = {key: value[i].clone() for key, value in readings.items()}
+            if axes:
+                obs.update({key: axis.clone() for key, axis in axes.items()})
             if all_complete and scenario.return_to_base:
                 destination = base
             elif allocators:
@@ -172,6 +176,10 @@ def run_missions(args, cfg, config, bank, runtime, scenario):
     sys.path.insert(0, str(args.repo_root))
     policy = _ppo(cfg, args.checkpoint, env.device) if args.method == 'ppo' and args.mode != 'init' else None
     flight = LeePositionController(9.81, env.drone.params).to(env.device)
+    axes = None
+    if args.config != 'benchmark':
+        azimuth, elevation = angle_axes(config.sensor, env.device)
+        axes = dict(azimuth_deg=azimuth, elevation_deg=elevation)
     with torch.no_grad(), set_exploration_type(ExplorationType.MEAN):
         for episode in entries:
             td = _reset_episode(env, episode)
@@ -186,7 +194,7 @@ def run_missions(args, cfg, config, bank, runtime, scenario):
                 if args.verify_peer_contact:
                     _verify_peer_contact(env, flight, td)
                 continue
-            row = _episode(args, config, env, flight, policy, episode, td)
+            row = _episode(args, config, env, flight, policy, episode, td, axes=axes)
             results.append(row)
             print(json.dumps(row, allow_nan=False), flush=True)
             _save(args.output_dir, 'episodes.json', results)

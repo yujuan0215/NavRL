@@ -1,0 +1,6 @@
+defaults:
+  - benchmark
+  - _self_
+
+sensor:
+  horizontal: [-180, 180, 10]

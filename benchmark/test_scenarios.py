@@ -1,7 +1,10 @@
 """Isaac-free coverage for the shared scenario, mission, and sensing contracts."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from itertools import product
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -17,6 +20,7 @@ from mission import Mission, Safety, minimum_separation, time_limit_reached
 from mission_runner import _episode
 from navigation import WaypointFollower, ppo_inputs
 from planner import GlobalPlanner, REFERENCE_ALTITUDE
+from run import main
 from scenario import PRESETS, apply_overrides, resolve
 from sensor import box_distances, pattern, peer_surface_distances, visible_surfaces
 
@@ -24,6 +28,61 @@ from sensor import box_distances, pattern, peer_surface_distances, visible_surfa
 def config(preset):
     with initialize_config_dir(config_dir=str(Path(__file__).resolve().parent / 'config'), version_base=None):
         return compose(config_name='benchmark', overrides=[f'scenario={preset}'])
+
+
+class ProfileTest(unittest.TestCase):
+    def validate(self, *args, error=None):
+        output, stderr = StringIO(), StringIO()
+        with patch('sys.argv', ['benchmark/run.py', 'validate', *args]), redirect_stdout(output), redirect_stderr(stderr):
+            if error:
+                with self.assertRaises(SystemExit) as raised:
+                    main()
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn(error, stderr.getvalue())
+                return
+            main()
+        return json.loads(output.getvalue())
+
+    def test_profile_selection_and_precedence(self):
+        default = self.validate()
+        self.assertEqual(default, self.validate('--config', 'benchmark'))
+        self.assertEqual(default['evaluation_type'], 'canonical_benchmark')
+        self.assertEqual(default['profile'], 'reference')
+        self.assertEqual(self.validate('--config', 'research_360')['profile'], 'reference')
+        profiles = (('research_160', (17, 4)), ('research_360', (36, 4)))
+        for (name, shape), preset in product(profiles, PRESETS):
+            with self.subTest(profile=name, scenario=preset):
+                result = self.validate('--config', name, '--scenario', preset, '--method', 'ppo')
+                self.assertEqual(result['profile'], preset)
+                self.assertEqual(result['evaluation_type'], 'custom_experiment')
+                self.assertEqual(result['sensor']['native_depth_shape'], list(shape))
+                self.assertEqual(result['sensor']['total_rays'], shape[0] * shape[1])
+        result = self.validate('--config', 'research_360', '--scenario', 'warehouse_single',
+                               '--override', 'sensor.max_range=6', '--override', 'sensor.vertical=[-5.5,0,10]')
+        self.assertEqual(result['sensor']['max_range_m'], 6)
+        self.assertEqual(result['sensor']['native_depth_shape'], [36, 3])
+
+    def test_profile_validation_errors_and_legacy_variants(self):
+        self.validate('--config', '../benchmark', error='must be a profile name')
+        self.validate('--config', 'missing', error='no profile')
+        self.validate('--override', 'sensor.horizontal=[-180,180,10]', error='canonical LiDAR angles')
+        self.validate('--scenario', 'warehouse_single', '--override', 'sensor.max_range=6',
+                      error='canonical LiDAR range')
+        for override, error in (
+            ('sensor.horizontal=[-180,180,0]', 'positive interval'),
+            ('sensor.horizontal=[-180,180,7]', 'divide the span'),
+            ('sensor.vertical=[-90,0,20]', 'strictly between'),
+            ('sensor.vertical=[0,0,20]', 'increasing elevations'),
+            ('sensor.max_range=0', 'positive finite range'),
+            ('sensor.slots=6', 'shared dynamic observation interface'),
+            ('protocol=historical', 'opaque ray-based sensing protocol'),
+        ):
+            with self.subTest(override=override):
+                self.validate('--config', 'research_360', '--override', override, error=error)
+        self.validate('--config', 'research_360', '--method', 'ppo',
+                      '--override', 'sensor.horizontal=[-180,180,5]', error='legacy PPO checkpoint')
+        for override in ('sensor.max_range=6', 'sensor.condition=transparent_dynamic', 'protocol=historical'):
+            self.assertEqual(self.validate('--override', override)['evaluation_type'], 'legacy_variant')
 
 
 class ScenarioTest(unittest.TestCase):
@@ -244,6 +303,18 @@ class SensorAndContactTest(unittest.TestCase):
                                              origin[:0], dimensions[:0], 4., 'opaque', 5)
         self.assertEqual(rows.shape, (2, 5, 10))
         self.assertFalse(valid.any())
+
+        cfg.horizontal = [-180, 180, 10]
+        _, fan = pattern(cfg, 'cpu')
+        distances = peer_surface_distances(origin, fan.expand(2, -1, -1), links, rotations,
+                                           torch.tensor([.1, .1, .12]), torch.full((4,), .1),
+                                           torch.full((4,), .0025))
+        self.assertTrue(distances[0, :, 0].isinf().all())
+        self.assertTrue(distances[1, :, 1].isinf().all())
+        _, _, rows, valid = visible_surfaces(origin, torch.full((2, 144), torch.inf), distances,
+                                             origin, origin, dimensions, 4., 'opaque', 5)
+        self.assertEqual(valid.tolist(), [[True, False, False, False, False]] * 2)
+        self.assertEqual(rows[1, 0, :3].tolist(), [-2., 0., 0.])
 
     def test_scripted_surface_hides_peer_in_shared_slots(self):
         cfg = config('warehouse_multi').sensor

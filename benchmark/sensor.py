@@ -1,13 +1,17 @@
 """Finite ray fan and nearest-surface observation for the warehouse."""
 import torch
 
+from sensor_config import legacy_ppo_bins, ray_grid
+
+
+def angle_axes(cfg, device):
+    grid = ray_grid(cfg)
+    return (torch.tensor(grid.azimuths, dtype=torch.float32, device=device),
+            torch.tensor(grid.elevations, dtype=torch.float32, device=device))
+
 
 def pattern(cfg, device):
-    lo, hi, step = cfg.horizontal
-    h, v = torch.meshgrid(
-        torch.arange(lo, hi + 1, step, device=device),
-        torch.tensor(cfg.vertical, device=device), indexing="ij",
-    )
+    h, v = torch.meshgrid(*angle_axes(cfg, device), indexing="ij")
     h, v = h.deg2rad(), v.deg2rad()
     directions = torch.stack((v.cos() * h.cos(), v.cos() * h.sin(), v.sin()), -1)
     directions = directions.reshape(-1, 3)
@@ -113,9 +117,10 @@ def peer_surface_distances(origin, directions, centers, quaternions, base_size, 
 
 
 def legacy_depth(depth, limit, cfg):
-    lo, hi, step = cfg.horizontal
-    angles = torch.arange(lo, hi+1, step, device=depth.device)
-    indices = (angles % 360 // 10).long()
+    grid = ray_grid(cfg)
+    if depth.shape[-2:] != grid.shape:
+        raise ValueError(f'PPO depth shape {tuple(depth.shape[-2:])} does not match sensor grid {grid.shape}')
+    indices = list(legacy_ppo_bins(grid))
     packed = depth.new_zeros((*depth.shape[:-2], 36, 4))
     packed[..., indices, :] = limit-depth
     return packed

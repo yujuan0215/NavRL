@@ -150,8 +150,9 @@ class NavigationEnv(IsaacEnv):
 
         canonical = cfg.benchmark.protocol == "canonical"
         if canonical:
-            lo, hi, step = cfg.benchmark.sensor.horizontal
-            self.lidar_hbeams = (hi - lo) // step + 1
+            from sensor_config import ray_grid
+
+            self.lidar_hbeams, self.lidar_vbeams = ray_grid(cfg.benchmark.sensor).shape
         super().__init__(cfg, cfg.headless)
 
         # Drone Initialization
@@ -195,8 +196,8 @@ class NavigationEnv(IsaacEnv):
             @configclass
             class WarehousePatternCfg(patterns.PatternBaseCfg):
                 func: Callable = pattern
-                horizontal: tuple[int, int, int] = MISSING
-                vertical: tuple[int, ...] = MISSING
+                horizontal: tuple[float, float, float] = MISSING
+                vertical: tuple[float, ...] = MISSING
 
             class WarehouseRayCaster(RayCaster):
                 def _update_ray_infos(self, env_ids):

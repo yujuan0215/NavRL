@@ -6,10 +6,12 @@ import importlib.util
 from importlib import metadata
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+CONFIG_DIR = ROOT / 'benchmark/config'
 ACTUATOR_SOURCE_COMMIT = '6b761c76c7950a7a19c227b30ba35e8e8222a4f1'
 ACTUATOR_SOURCE_SHA256 = 'a784f9c0d19fdb324eb8d462da5110df259987064692145636cc4187d6c47c51'
 
@@ -32,10 +34,14 @@ def isaacsim_version():
 
 def main():
     from scenario import PRESETS, apply_overrides, resolve
+    from sensor_config import legacy_ppo_bins, validate_sensor
 
     parser = argparse.ArgumentParser()
     parser.add_argument('mode', choices=['check', 'validate', 'init', 'smoke', 'eval'])
-    parser.add_argument('--scenario', choices=('reference', *PRESETS), default='reference')
+    parser.add_argument('--config', default='benchmark', metavar='NAME',
+                        help='YAML profile name under benchmark/config, without .yaml')
+    parser.add_argument('--scenario', choices=('reference', *PRESETS),
+                        help='replace the scenario selected by the YAML profile')
     parser.add_argument('--allocator', help='shared mission station selection factory, module:factory')
     parser.add_argument('--verify-peer-contact', action='store_true',
                         help='run the two-step PhysX contact check after four-UAV initialization')
@@ -52,7 +58,9 @@ def main():
     from dataclasses import asdict
     try:
         from hydra import compose, initialize_config_dir
-        from omegaconf import OmegaConf
+        from hydra.errors import HydraException
+        from omegaconf import OmegaConf, open_dict
+        from omegaconf.errors import OmegaConfBaseException
     except ModuleNotFoundError as exc:
         if exc.name not in {'hydra', 'omegaconf', 'yaml', 'antlr4', 'packaging'}:
             raise
@@ -62,17 +70,48 @@ def main():
             'See docs/INTEGRATION_GUIDE.md#choose-a-benchmark-python-environment.'
         )
 
-    with initialize_config_dir(config_dir=str(ROOT/'benchmark/config'), version_base=None):
-        config = compose(config_name='benchmark', overrides=[f'scenario={args.scenario}'])
-    OmegaConf.set_struct(config, True)
-    OmegaConf.set_struct(config.method, False)
-    mission = args.scenario != 'reference'
-    args.method = args.method or ('examples.benchmark_controller:create' if mission else 'reactive_dwa')
+    if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', args.config):
+        parser.error('--config must be a profile name such as benchmark or research_360')
+    source = CONFIG_DIR / f'{args.config}.yaml'
+    if not source.is_file() or source.resolve().parent != CONFIG_DIR.resolve():
+        parser.error(f'no profile {args.config!r} in benchmark/config/')
     try:
+        choices = [f'scenario={args.scenario}'] if args.scenario else []
+        with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base=None):
+            config = compose(config_name=args.config, overrides=choices, return_hydra_config=True)
+        args.scenario = config.hydra.runtime.choices.get('scenario')
+        if args.scenario not in ('reference', *PRESETS):
+            raise ValueError('the profile must select a built-in scenario through Hydra defaults')
+        with open_dict(config):
+            del config.hydra
+        OmegaConf.set_struct(config, True)
+        OmegaConf.set_struct(config.method, False)
         config = apply_overrides(config, args.override)
+        mission = args.scenario != 'reference'
         scenario = resolve(config) if mission else None
-    except (ValueError, TypeError, KeyError) as exc:
+        grid = validate_sensor(config.sensor)
+    except (HydraException, OmegaConfBaseException, ValueError, TypeError, KeyError) as exc:
         parser.error(str(exc))
+    args.method = args.method or ('examples.benchmark_controller:create' if mission else 'reactive_dwa')
+    research = args.config != 'benchmark'
+    sensor = config.sensor
+    canonical_sensor = OmegaConf.load(CONFIG_DIR/'sensor/reference.yaml')
+    if config.protocol not in ('canonical', 'historical'):
+        parser.error('invalid protocol')
+    if (sensor.condition not in ('opaque', 'transparent_dynamic')
+            or (config.protocol == 'historical' and sensor.condition != 'opaque')):
+        parser.error('invalid sensing condition for this protocol')
+    if research:
+        if config.protocol != 'canonical' or sensor.condition != 'opaque':
+            parser.error('research profiles require the opaque ray-based sensing protocol')
+    elif sensor.horizontal != canonical_sensor.horizontal or sensor.vertical != canonical_sensor.vertical:
+        parser.error('benchmark requires the canonical LiDAR angles. '
+                     'Select a research profile with --config to change them.')
+    if args.method == 'ppo' and config.protocol == 'canonical':
+        try:
+            legacy_ppo_bins(grid)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.allocator and (not mission or ':' not in args.allocator):
         parser.error('--allocator requires a shared mission and module:factory')
     if args.verify_peer_contact and (args.mode != 'init' or not mission or scenario.num_controlled_uavs != 4):
@@ -80,12 +119,13 @@ def main():
     if not mission and args.mode == 'init':
         parser.error('init requires an opt-in shared scenario; use smoke for the reference')
     if mission:
-        canonical_limits = OmegaConf.load(ROOT/'benchmark/config/limits/reference.yaml')
-        canonical_simulation = OmegaConf.load(ROOT/'benchmark/config/simulation/reference.yaml')
-        canonical_range = OmegaConf.load(ROOT/'benchmark/config/sensor/reference.yaml').max_range
-        if (config.limits != canonical_limits or config.simulation.frequency != canonical_simulation.frequency
-                or config.sensor.max_range != canonical_range):
-            parser.error('shared missions require the canonical flight limits, timestep, and LiDAR range')
+        canonical_limits = OmegaConf.load(CONFIG_DIR/'limits/reference.yaml')
+        canonical_simulation = OmegaConf.load(CONFIG_DIR/'simulation/reference.yaml')
+        if config.limits != canonical_limits or config.simulation.frequency != canonical_simulation.frequency:
+            parser.error('shared missions require the canonical flight limits and timestep')
+        if not research and sensor.max_range != canonical_sensor.max_range:
+            parser.error('benchmark missions require the canonical LiDAR range. '
+                         'Select a research profile with --config to change it.')
         if config.protocol != 'canonical' or config.sensor.condition != 'opaque':
             parser.error('shared missions require canonical opaque observations')
         if args.method != 'ppo' and ':' not in args.method:
@@ -95,13 +135,6 @@ def main():
                 parser.error('supply scenario.station_service_durations_s with one approved value per station')
             if (scenario.num_controlled_uavs > 1 or len(scenario.stations) > 1) and not args.allocator:
                 parser.error('shared team or multi-station evaluation requires --allocator module:factory')
-    if config.protocol not in ('canonical', 'historical'):
-        parser.error('invalid protocol')
-    sensor = config.sensor
-    if list(sensor.horizontal) != [-80, 80, 10] or list(sensor.vertical) != [-10, 0, 10, 20] or sensor.slots != 5 or not math.isfinite(sensor.max_range) or sensor.max_range <= 0:
-        parser.error('invalid benchmark sensor dimensions or range')
-    if sensor.condition not in ('opaque', 'transparent_dynamic') or (config.protocol == 'historical' and sensor.condition != 'opaque'):
-        parser.error('invalid sensing condition for this protocol')
     if args.method == 'peek_dwa' and not config.information.map_prior:
         parser.error('peek_dwa requires information.map_prior=true')
     if args.mode == 'eval' and args.output_dir is None:
@@ -125,8 +158,20 @@ def main():
                     if (not isinstance(values, list) or len(values) != scenario.num_scripted_obstacles
                             or any(type(v) not in (int, float) or not math.isfinite(v) for v in values)):
                         parser.error(f'shared scenario bank requires one finite {key} value per scripted obstacle')
+    if research:
+        evaluation_type = 'custom_experiment'
+    elif not mission and (config.protocol != 'canonical' or sensor != canonical_sensor
+                          or any(not item.startswith('method.') for item in args.override)):
+        evaluation_type = 'legacy_variant'
+    else:
+        evaluation_type = 'canonical_benchmark'
+    provenance = dict(config_name=args.config, evaluation_type=evaluation_type,
+                      sensor=grid.describe(sensor.max_range))
+    if config.protocol == 'historical':
+        # The historical protocol uses the original Bpearl grid and a separate heading mask.
+        provenance['sensor']['grid_role'] = 'configured_opaque_grid_inactive_in_historical_protocol'
     if args.mode == 'validate':
-        result = dict(profile=args.scenario, configuration_valid=True)
+        result = dict(profile=args.scenario, configuration_valid=True, **provenance)
         if mission:
             result.update(asdict(scenario), num_controlled_uavs=scenario.num_controlled_uavs,
                           num_stations=len(scenario.stations),
@@ -158,7 +203,7 @@ def main():
         runtime = dict(gpu=gpu, python=sys.version, torch=torch.__version__, cuda=torch.version.cuda,
                        torchrl=torchrl.__version__, tensordict=tensordict.__version__,
                        warp=warp.__version__, warp_path=warp.__file__, isaaclab=isaaclab.__version__, isaaclab_path=isaaclab.__file__,
-                       isaacsim=isaacsim_version(), shutdown_mode=args.shutdown_mode)
+                       isaacsim=isaacsim_version(), shutdown_mode=args.shutdown_mode, **provenance)
         print(json.dumps(runtime), flush=True)
         if args.mode != 'check':
             prepare_reference_imports(config)
@@ -235,7 +280,7 @@ def run(args, config, bank, runtime):
     from omni_drones.controllers import LeePositionController
     from omni_drones.utils.torchrl.transforms import VelController
     import layout
-    from sensor import legacy_depth
+    from sensor import angle_axes, legacy_depth
     from warehouse_env import WarehouseEnv
     from controllers import RuleController, limit_velocity
 
@@ -251,6 +296,7 @@ def run(args, config, bank, runtime):
                    sensing=config.sensor.condition, ideal_dynamic_slots=True,
                    zero_shot_transfer=canonical and args.method == 'ppo',
                    standard_settings=canonical and config.sensor.condition == 'opaque'
+                   and args.config == 'benchmark'
                    and not any(not override.startswith('method.') for override in args.override)
                    and args.scenario_bank is None and abs(env.dt-cfg.sim.dt) < 1e-6)
     record_actuator(runtime, args)
@@ -260,7 +306,7 @@ def run(args, config, bank, runtime):
     policy = None
     factory = None
     if args.method == 'ppo':
-        from reference_ppo import PPO
+        from reference_ppo import PPO, load_checkpoint
         observation = wrapped.observation_spec.clone()
         if canonical:
             lidar = observation['agents','observation','lidar']
@@ -268,7 +314,7 @@ def run(args, config, bank, runtime):
             observation['agents','observation','lidar'] = UnboundedContinuousTensorSpec(
                 (*lidar.shape[:-2], 36, 4), device=cfg.device)
         policy = PPO(cfg.algo, observation, wrapped.action_spec, cfg.device)
-        policy.load_state_dict(torch.load(args.checkpoint, map_location=cfg.device, weights_only=True), strict=True)
+        load_checkpoint(policy, args.checkpoint, cfg.device)
     elif ':' in args.method:
         if not canonical:
             raise ValueError('custom controllers require canonical observations')
@@ -278,6 +324,10 @@ def run(args, config, bank, runtime):
     elif args.method not in ('direct', 'reactive_dwa', 'slow_dwa', 'peek_dwa'):
         raise ValueError(f'unknown method {args.method}')
 
+    axes = {}
+    if factory and args.config != 'benchmark':
+        azimuth, elevation = angle_axes(config.sensor, cfg.device)
+        axes = dict(azimuth_deg=azimuth, elevation_deg=elevation)
     entries = bank if bank is not None else [{'seed': seed} for seed in config.evaluation.seeds]
     if args.mode == 'smoke':
         entries = entries[:1]
@@ -314,7 +364,8 @@ def run(args, config, bank, runtime):
                     depth, hit, rows, valid = (value[0].clone() for value in env.readings)
                     action = custom(dict(depth=depth, hit=hit, dynamic=rows, dynamic_valid=valid,
                                          ego=td['info','drone_state'][0,0].clone(),
-                                         goal=torch.tensor(layout.GOAL, device=cfg.device)))
+                                         goal=torch.tensor(layout.GOAL, device=cfg.device),
+                                         **{key: axis.clone() for key, axis in axes.items()}))
                 else:
                     action = rule(td, env.lidar._ray_directions_w)
                 action = torch.as_tensor(action, device=cfg.device, dtype=torch.float32).reshape(1, 3)

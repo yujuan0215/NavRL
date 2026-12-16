@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import types
 
 import torch
@@ -23,12 +24,15 @@ def main():
     utils = importlib.util.module_from_spec(spec)
     sys.modules['utils'] = utils
     spec.loader.exec_module(utils)
-    from reference_ppo import PPO
+    from reference_ppo import PPO, load_checkpoint
     from mission_runner import _ppo
     from navigation import ppo_inputs
     from hydra import compose, initialize_config_dir
     with initialize_config_dir(config_dir=str(ROOT/'isaac-training/training/cfg'), version_base=None):
         cfg = compose(config_name='train')
+    with initialize_config_dir(config_dir=str(ROOT/'benchmark/config'), version_base=None):
+        profile = compose(config_name='research_160').sensor
+        full_circle = compose(config_name='research_360').sensor
     cfg.algo.actor.action_limit = 1.2
     fields = Composite(
         lidar=Unbounded(shape=(1, 1, 36, 4)),
@@ -40,11 +44,10 @@ def main():
     actions = Composite(agents=Composite(action=Unbounded(shape=(1, 3)), shape=(1,)), shape=(1,))
     policy = PPO(cfg.algo, observations, actions, 'cpu')
     checkpoint = ROOT/'quick-demos/ckpts/navrl_checkpoint.pt'
-    policy.load_state_dict(torch.load(checkpoint, map_location='cpu', weights_only=True), strict=True)
+    load_checkpoint(policy, checkpoint, 'cpu')
     td = observations.zero()
     td['agents','observation','direction'][0,0,0] = 1
     depth = torch.full((1,1,17,4), 4.)
-    profile = types.SimpleNamespace(horizontal=(-80,80,10), max_range=4.)
     td['agents','observation','lidar'] = legacy_depth(depth, 4., profile)
     with torch.no_grad(), set_exploration_type(ExplorationType.MEAN):
         action = policy(td)['agents','action']
@@ -55,8 +58,23 @@ def main():
                   dynamic=torch.zeros(5, 10), dynamic_valid=torch.zeros(5, dtype=torch.bool))
     with torch.no_grad(), set_exploration_type(ExplorationType.MEAN):
         shared_action = shared(ppo_inputs(packet, profile))['agents', 'action']
+        full_depth = torch.full((36, 4), 4.)
+        full_depth[0, 1] = 2.
+        full_input = ppo_inputs(dict(packet, depth=full_depth), full_circle)
+        assert full_input['agents','observation','lidar'][0, 0, 18, 1] == 2.
+        full_action = shared(full_input)['agents', 'action']
     torch.testing.assert_close(action, shared_action)
-    print('PASS: strict PPO checkpoint load and equivalent legacy and shared adapter inference (CPU)')
+    assert full_action.numel() == 3 and full_action.isfinite().all()
+    with TemporaryDirectory() as directory:
+        incompatible = Path(directory) / 'incompatible.pt'
+        torch.save({'unknown_parameter': torch.zeros(1)}, incompatible)
+        try:
+            load_checkpoint(shared, incompatible, 'cpu')
+        except ValueError as exc:
+            assert 'incompatible with the reference policy' in str(exc)
+        else:
+            raise AssertionError('strict loading accepted incompatible checkpoint keys')
+    print('PASS: strict PPO checkpoint load and 160- and 360-degree adapter inference (CPU)')
 
 
 if __name__ == '__main__':

@@ -13,9 +13,16 @@ class GoalController:
         self.steps += 1
         delta = observation['goal'] - observation['ego'][:3]
         action = delta / delta.norm().clamp_min(0.01) * self.speed
-        # Stop if the closest horizontal forward beam meets a surface.
-        center = observation['depth'].shape[0] // 2
-        if observation['depth'][center, 1] < 0.6:
+        depth = observation['depth']
+        if 'azimuth_deg' in observation:
+            azimuth_error = ((observation['azimuth_deg'] + 180) % 360 - 180).abs()
+            azimuth = azimuth_error.argmin()
+            elevation = observation['elevation_deg'].abs().argmin()
+            blocked = azimuth_error[azimuth] < 90 and depth[azimuth, elevation] < 0.6
+        else:
+            # The standard grid places the forward horizontal ray at its center azimuth and second elevation.
+            blocked = depth[depth.shape[0] // 2, 1] < 0.6
+        if blocked:
             action[:2] = 0
         return action
 
