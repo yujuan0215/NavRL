@@ -1,7 +1,7 @@
-# Research variant (tsaiying): S0 = warehouse_single with no scripted dynamic obstacles.
-# Same as `--scenario warehouse_single --override scenario.num_scripted_obstacles=0` in the shared runner.
+# Research variant (tsaiying): S0 = open layout (no shelves, so no occlusion) with the five scripted
+# trajectory UAVs flying. Same as `--scenario open_single --override scenario.num_scripted_obstacles=5`.
 defaults:
-  - warehouse_single
+  - open_single
   - _self_
 
-num_scripted_obstacles: 0
+num_scripted_obstacles: 5

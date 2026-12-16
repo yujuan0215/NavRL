@@ -12,11 +12,11 @@ runners. Branch `integrate/tsaiying-nav-shared-v1`, based on shared commit
 | `run_shared.sh` | Runs `scripts/navrl_benchmark.sh` in a fresh container of the verified Isaac Sim 5.1 image. |
 | `junction_ppo/` | Unchanged copy of the training/evaluation code that produced the checkpoints (single junction, 160°). |
 | `../../benchmark/config/method/tsaiying_nav.yaml` | Adapter defaults (also the keys accepted by `--override method.<key>=...`). |
-| `../../benchmark/config/scenario/tsaiying_s0.yaml` | S0 variant: `warehouse_single` with zero scripted obstacles. |
+| `../../benchmark/config/scenario/tsaiying_s0.yaml` | S0 variant: `open_single` plus the five scripted UAVs (no shelf occlusion). |
 | `../../benchmark/config/tsaiying_nav_s0.yaml`, `tsaiying_nav_s1.yaml` | Experiment configs (canonical groups + method + scenario) for research pipelines. |
 
 `run.py --scenario` only accepts the four presets, and `num_scripted_obstacles` only accepts 0 or 5, so the shared
-runner reaches S0 through an override. The experiment YAMLs are for research programs that compose a config by
+runner reaches this S0 through an override on `open_single`. The experiment YAMLs are for research programs that compose a config by
 name (`compose(config_name='tsaiying_nav_s0')`).
 
 ## Checkpoint contract and compatibility
@@ -47,9 +47,9 @@ PYTHONPATH="$PWD:$PWD/benchmark" /isaac-sim/python.sh -B research/tsaiying_nav/t
 bash research/tsaiying_nav/run_shared.sh ~/tsaiying-nav-integration/runs/s1_smoke /path/policy.pt smoke \
   --scenario warehouse_single
 
-# S0 (no scripted obstacles), one-seed episode
+# S0 (open layout, five scripted UAVs), one-seed episode
 bash research/tsaiying_nav/run_shared.sh ~/tsaiying-nav-integration/runs/s0_eval /path/policy.pt eval \
-  --scenario warehouse_single --override scenario.num_scripted_obstacles=0 --override 'evaluation.seeds=[10000]'
+  --scenario open_single --override scenario.num_scripted_obstacles=5 --override 'evaluation.seeds=[10000]'
 ```
 
 Inside an already configured Kit session the equivalent shared-runner call is

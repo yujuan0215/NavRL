@@ -199,17 +199,18 @@ def test_configs():
     config_dir = str(ROOT / 'benchmark/config')
     with initialize_config_dir(config_dir=config_dir, version_base=None):
         canonical = compose(config_name='benchmark', overrides=['scenario=warehouse_single'])
-        for name, movers in (('tsaiying_nav_s0', 0), ('tsaiying_nav_s1', 5)):
+        for name, movers, layout in (('tsaiying_nav_s0', 5, 'open'), ('tsaiying_nav_s1', 5, 'warehouse')):
             config = compose(config_name=name)
             for group in ('sensor', 'simulation', 'limits', 'evaluation', 'information'):
                 assert config[group] == canonical[group], (name, group)
-            assert config.scenario.num_scripted_obstacles == movers, name
+            assert config.scenario.num_scripted_obstacles == movers and config.scenario.layout == layout, name
             assert config.method.yaw_mode == 'hold' and config.method.direction_mode == 'assigned'
             scenario = resolve(config)
             assert scenario.num_controlled_uavs == 1 and len(scenario.stations) == 1
         # The shared-runner command line reaches the same S0 scenario with an override.
-        s0 = resolve(apply_overrides(canonical, ['scenario.num_scripted_obstacles=0']))
-        assert s0.num_scripted_obstacles == 0
+        s0 = resolve(apply_overrides(compose(config_name='benchmark', overrides=['scenario=open_single']),
+                                     ['scenario.num_scripted_obstacles=5']))
+        assert s0.num_scripted_obstacles == 5 and s0.layout == 'open'
     print('PASS research configs compose and keep the canonical sensor, timing, limits and information')
 
 

@@ -14,6 +14,11 @@ LAB=${ISAACLAB:-/home/r14922114/Desktop/isaacsim-workspace/IsaacLab}
 [[ ! -e "$OUT" ]] || { echo "$OUT exists; choose a fresh directory" >&2; exit 1; }
 [[ -f "$ROOT/isaac-training/third_party/OmniDrones/omni_drones/__init__.py" ]] || {
     echo "stage a full checkout (OmniDrones missing under $ROOT)" >&2; exit 1; }
+if [[ ${NAVRL_METHOD:-adapter} == ppo ]]; then   # the shared historical-PPO adapter (8-d state checkpoints)
+    METHOD_ARGS="--method ppo --checkpoint /inputs/policy.pt"
+else
+    METHOD_ARGS="--method research.tsaiying_nav.adapter:create --override method.checkpoint=/inputs/policy.pt"
+fi
 mkdir -p "$OUT"; chmod 2777 "$OUT"   # run.py creates the fresh subdirectory run/
 CKPT="$(readlink -f "$CKPT")"
 lab=""
@@ -34,5 +39,4 @@ exec timeout --kill-after=20s "${TIMEOUT:-1800}" docker run --rm --pull=never --
     --mount "type=bind,src=$CKPT,dst=/inputs/policy.pt,readonly" \
     --mount "type=bind,src=$OUT,dst=/outputs" \
     -w /workspace/NavRL --entrypoint /bin/bash "$IMAGE" -c "$inner" _ \
-    "$MODE" --method research.tsaiying_nav.adapter:create --override method.checkpoint=/inputs/policy.pt \
-    --headless --shutdown-mode fast --output-dir /outputs/run "$@"
+    "$MODE" $METHOD_ARGS --headless --shutdown-mode fast --output-dir /outputs/run "$@"

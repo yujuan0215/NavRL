@@ -1,4 +1,4 @@
-# Research experiment (tsaiying): navigation policy on S0 (warehouse_single, no scripted obstacles).
+# Research experiment (tsaiying): navigation policy on S0 (open layout, five scripted UAVs, no shelves).
 # Canonical sensor, timing, limits, information and evaluation groups are inherited unchanged.
 defaults:
   - benchmark
