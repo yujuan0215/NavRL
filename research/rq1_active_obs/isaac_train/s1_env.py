@@ -25,6 +25,7 @@ scene, Hummingbird, terrain, shelf boxes and ray caster. Differences, all resear
   episode start with the shared WarehouseEnv training-mode rule (warehouse_env.py `_reset_idx`, training_task):
   x ~ U(-6.5, 5.0), y ~ 0.2 * (U - 0.5), z = 1.2; back to x = -6.5 if within 0.8 m of a box (here: the episode's
   own boxes at t = 0). `timeout_penalty`: extra -r_timeout when the episode ends by the time limit.
+  `ttc_w` / `ttc_horizon` / `ttc_dist` (rstpttc, 7.19): the s1_ttc time-to-collision penalty (reward only).
 """
 import math
 from dataclasses import dataclass, asdict
@@ -36,6 +37,7 @@ from layout import segment_box
 from s1_obs import (DECISION_TICKS, SLOTS, CRUISE_Z, EVAL_SEED_SETS, TRAIN_SEED_STRIDE, wrap, yaw_of, obs_dim,
                     box_hits, visible_surfaces_batched, pack_observation, segment_enters_sphere,
                     motion_state_batched)
+from s1_ttc import box_visibility, ttc_penalty
 from warehouse_env import WarehouseEnv
 import reference_env
 
@@ -53,6 +55,9 @@ class RewardCfg:
     yaw_w: float = 0.01             # - yaw_w * a3^2 (rq1_yaw only)
     smooth_w: float = 0.01          # - smooth_w * |a - a_prev|^2
     r_timeout: float = 0.0          # - r_timeout when the episode times out (rq1_train timeout_penalty)
+    ttc_w: float = 0.0              # s1_ttc penalty weight (rq1_train ttc_w; 0 = off)
+    ttc_horizon: float = 1.5        # s1_ttc look-ahead (s)
+    ttc_dist: float = 0.35          # s1_ttc predicted closest distance to the box surface (m)
 
 
 # shared WarehouseEnv training-mode start rule (warehouse_env.py _reset_idx, training_task)
@@ -115,7 +120,11 @@ class RQ1S1Env(WarehouseEnv):
         tv = config.rq1_train
         self.train_variant = tv.name
         self.random_start = bool(tv.random_start) and seeds is None        # evaluation: always the base B01
-        self.reward_cfg = reward or RewardCfg(r_timeout=float(tv.timeout_penalty))
+        self.reward_cfg = reward or RewardCfg(r_timeout=float(tv.timeout_penalty), ttc_w=float(tv.get('ttc_w', 0.0)),
+                                              ttc_horizon=float(tv.get('ttc_horizon', 1.5)),
+                                              ttc_dist=float(tv.get('ttc_dist', 0.35)))
+        self.box_seen = None        # (N, K) boxes visible in the last observation (only with the TTC penalty)
+        self.ttc_stats = [0.0, 0.0, 0.0]    # TTC penalty: sum, decisions penalised, active decisions (since flush)
         self.speed_k = float(config.rq1_speed.k)          # rq1_speed: frequency multipliers x k
         self.reset_on_done, self.no_look = reset_on_done, no_look
         super().__init__(cfg)
@@ -259,6 +268,8 @@ class RQ1S1Env(WarehouseEnv):
         origins, rays, hits = data.pos_w, self.lidar._ray_directions_w, data.ray_hits_w
         static = (hits - origins[:, None]).norm(dim=-1)
         dists = box_hits(origins, rays, self.box_pos, self.box_dims)
+        if self.reward_cfg.ttc_w > 0:
+            self.box_seen = box_visibility(static, dists, self.lidar_range)
         depth, hit, rows, valid = visible_surfaces_batched(origins, static, dists, self.box_pos, self.box_vel,
                                                            self.box_dims, self.lidar_range, SLOTS)
         return dict(ego=self.state[:, 0, :13].clone(), depth=depth.reshape(self.num_envs, *self.lidar_resolution),
@@ -309,6 +320,8 @@ class RQ1S1Env(WarehouseEnv):
         done, shelf_c, box_c, oob, success, timeout = z(), z(), z(), z(), z(), z()
         ceiling, floor = z(), z()
         end_pos, end_vel, end_box = self.state[:, 0, :3].clone(), self.state[:, 0, 7:10].clone(), self.box_pos.clone()
+        end_bvel = self.box_vel.clone()
+        seen = self.box_seen        # visibility in the observation this decision acted on (TTC penalty)
         end_tick = self.tick.clone()
         for _ in range(DECISION_TICKS):
             if w is not None:
@@ -343,6 +356,7 @@ class RQ1S1Env(WarehouseEnv):
             end_pos = torch.where(new[:, None], pos, end_pos)
             end_vel = torch.where(new[:, None], self.state[:, 0, 7:10], end_vel)
             end_box = torch.where(new[:, None, None], self.box_pos, end_box)
+            end_bvel = torch.where(new[:, None, None], self.box_vel, end_bvel)
             end_tick = torch.where(new, self.tick, end_tick)
             # evaluator metrics (run_rq1.py definitions): unpadded shelves / boxes, drone centre; path length
             track = ~done & ~idle | new
@@ -358,6 +372,7 @@ class RQ1S1Env(WarehouseEnv):
         end_pos = torch.where(live[:, None], self.state[:, 0, :3], end_pos)
         end_vel = torch.where(live[:, None], self.state[:, 0, 7:10], end_vel)
         end_box = torch.where(live[:, None, None], self.box_pos, end_box)
+        end_bvel = torch.where(live[:, None, None], self.box_vel, end_bvel)
         end_tick = torch.where(live, self.tick, end_tick)
         self.dec += (~idle).long()
 
@@ -374,6 +389,14 @@ class RQ1S1Env(WarehouseEnv):
         box_pad = self.box_dims[:, 0] / 2 + self.pad
         speed = (end_vel.norm(dim=-1) / self.vmax).clamp(max=1.0)
         reward = reward - rc.prox_w * torch.relu(1.0 - (d_box - box_pad)).sum(-1) * speed
+        if rc.ttc_w > 0:
+            ttc, _, _ = ttc_penalty(end_pos, end_vel, end_box, end_bvel, self.box_dims, seen, rc.ttc_w,
+                                    rc.ttc_horizon, rc.ttc_dist)
+            reward = reward - ttc
+            act = ~idle
+            self.ttc_stats[0] += float(ttc[act].sum())
+            self.ttc_stats[1] += float((ttc[act] > 0).sum())
+            self.ttc_stats[2] += float(act.sum())
         reward = reward - rc.r_alt * (end_pos[:, 2] - CRUISE_Z) ** 2
         if self.yaw_variant:
             reward = reward - rc.yaw_w * a[:, 3] ** 2

@@ -55,7 +55,7 @@ def parse():
     p.add_argument('--obsheight', choices=['h044', 'h100', 'h240'], default='h044')
     p.add_argument('--speed', choices=['k100', 'k125', 'k150', 'k200'], default='k100',
                    help='box speed variant (rq1_speed): frequency multipliers x k')
-    p.add_argument('--train', choices=['base', 'rs', 'rstp', 'tp'], default='base',
+    p.add_argument('--train', choices=['base', 'rs', 'rstp', 'tp', 'rstpttc'], default='base',
                    help='training variant (rq1_train group); evaluation always uses base')
     p.add_argument('--safety', choices=['none', 'full'], default='none',
                    help='full: the s1_evalopts altitude + wall safety filter inside the training env (default none)')
@@ -171,6 +171,10 @@ class VecEnv:
                    start_drawn=len(sx), start_x_mean=mean(sx),
                    start_at_base=(sum(abs(x - START_BASE_X) < 1e-3 for x in sx) / len(sx) if sx else None),
                    start_x_hist=hist, oob_ceiling=kind('ceiling'), oob_floor=kind('floor'), oob_side=kind('side'))
+        st = getattr(self.env, 'ttc_stats', None)
+        if st is not None and self.env.reward_cfg.ttc_w > 0:      # TTC penalty (rstpttc): mean per active decision
+            rec.update(ttc_mean=st[0] / max(st[2], 1), ttc_frac=st[1] / max(st[2], 1))
+            self.env.ttc_stats = [0.0, 0.0, 0.0]
         self.t_window = now
         self.any_success |= bool(rec['succ'])
         if self.log:

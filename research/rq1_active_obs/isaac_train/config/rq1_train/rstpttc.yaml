@@ -1,0 +1,12 @@
+# Training variant rstpttc (RQ1 7.19, TTC penalty pilot): rstp (random start + timeout penalty -10) plus a
+# time-to-collision penalty (s1_ttc.py; reward only, simulator truth, observation unchanged). Each decision: per
+# box, extrapolate drone and box linearly (relative velocity) over ttc_horizon s; predicted closest distance d
+# (drone centre to the unpadded box surface) at time t. Boxes with d < ttc_dist, approaching (centre distance
+# decreasing) and visible in the observation the policy acted on give ttc_w * (1 - t / ttc_horizon) *
+# (1 - d / ttc_dist); the decision's penalty is the largest over boxes. Training only.
+name: rstpttc
+random_start: true
+timeout_penalty: 10.0
+ttc_w: 0.15
+ttc_horizon: 1.5
+ttc_dist: 0.35
