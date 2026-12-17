@@ -8,6 +8,9 @@
   ~/miniforge3/bin/python summarize_s1.py ceiling EVAL_RUN            (ceiling exits; eval run made with --tick-diag)
   ~/miniforge3/bin/python summarize_s1.py altcmp BASE_EVAL BASE_SHARED ALT_EVAL ALT_SHARED   (altitude filter off / on)
   ~/miniforge3/bin/python summarize_s1.py altall all                  (zoff_/zon_ runs of after_s1.sh, every model)
+  ~/miniforge3/bin/python summarize_s1.py stress NAME [NAME ...]      (stress_<k>_NAME runs of run_718.sh, box speed x k)
+  ~/miniforge3/bin/python summarize_s1.py slit NAME [NAME ...]        (h100: episodes over a box through the top slit)
+  ~/miniforge3/bin/python summarize_s1.py oobcurve NAME [NAME ...]    (ceiling / floor / wall exits per 100 training it)
 """
 import argparse
 import csv
@@ -417,9 +420,116 @@ def altall(prefix_off='zoff_', prefix_on='zon_', names=None):
                   f"{sum(arr) / len(arr) if arr else float('nan'):.1f} |")
 
 
+def stress(names, ks=('k100', 'k125', 'k150', 'k200')):
+    """Box-speed stress test (rq1_speed, evaluation only, full safety filter): stress_<k>_<model>_{eval,shared} runs.
+    Held-out 200 + shared 12 (eval_s1), shared runner (12), each box's maximum speed over the evaluated episodes,
+    head turns > 20 deg in the 1 s before each cross-aisle."""
+    pc = lambda v: '—' if v is None else f'{100 * v:.1f}'
+    print('| k | model | held-out 200: succ / shelf / box / ceil / floor / side / timeout (%) | shared 12 succ (%) | '
+          'shared runner | arrival s (held-out) | box max speed m/s (box 0 / 1 / 2 / 3 / 4) | '
+          'junction look >20° / toward box (%) |')
+    print('|---|---|---|---|---|---|---|---|')
+    agg = {}
+    for k in ks:
+        for n in names:
+            ev = json.loads((RUNS / f'stress_{k}_{n}_eval' / 'summary.json').read_text())
+            eps = json.loads((RUNS / f'stress_{k}_{n}_shared' / 'episodes.json').read_text())
+            h, j = ev['heldout/normal'], ev['heldout/normal'].get('junction') or {}
+            ok = sum(e['mission_success'] for e in eps)
+            agg.setdefault(k, []).append((h['success'], ok, len(eps), ev['box_speed']['max_mps']))
+            arr = '—' if h['arrival_s'] is None else f"{h['arrival_s']:.1f}"
+            print(f"| {ev['box_speed']['speed_k']} | {n} | {pc(h['success'])} / {pc(h['shelf'])} / {pc(h['box'])} / "
+                  f"{pc(h['oob_ceiling'])} / {pc(h['oob_floor'])} / {pc(h['oob_side'])} / {pc(h['timeout'])} | "
+                  f"{pc(ev['shared/normal']['success'])} | {ok}/{len(eps)} | {arr} | "
+                  f"{' / '.join(f'{v:.2f}' for v in ev['box_speed']['max_mps'])} | "
+                  f"{pc(j.get('frac_look_20deg'))} / {pc(j.get('frac_looks_toward_box_side'))} |")
+    print('\n| k | held-out success mean ± sd over models (%) | shared runner |')
+    print('|---|---|---|')
+    for k, rows in agg.items():
+        v = [100 * r[0] for r in rows]
+        m = sum(v) / len(v)
+        sd = (sum((x - m) ** 2 for x in v) / max(len(v) - 1, 1)) ** .5
+        print(f'| {k} | {m:.1f} ± {sd:.1f} | {sum(r[1] for r in rows)}/{sum(r[2] for r in rows)} |')
+
+
+SLIT_FREQ = (.7, .85, .45, .6, .75)
+
+
+def slit(names):
+    """Held-out (normal) episodes that flew over a moving box: at some decision the drone's xy is inside the box's
+    padded footprint (0.22 + 0.2 m) and its z above the box's padded top (centre z(t) + half-height + 0.2), i.e.
+    through the slit under the 2.2 m ceiling. Box motion rebuilt from the episode seed with the shared
+    set_scenario rule (CUDA generator, frequencies x k): equal to the logged box0_y / box1_y to ~1e-5 m except at the
+    final decision of an episode, which ends at its event tick (excluded). Sampled once per decision (0.097 s)."""
+    import math
+    import torch
+    print('| run | mid-section decisions above the band (%) | held-out episodes over a box through the slit | '
+          'of them success | z over a box min / mean (m) | reconstruction max err (m) |')
+    print('|---|---|---|---|---|---|')
+    for name in names:
+        d = RUNS / f'{name}_eval'
+        meta = json.loads((d / 'rq1_eval.json').read_text())
+
+        def find(o, key):
+            if isinstance(o, dict):
+                if key in o:
+                    return o[key]
+                for v in o.values():
+                    r = find(v, key)
+                    if r is not None:
+                        return r
+        C = torch.tensor(find(meta, 'box_center'), dtype=torch.float64)
+        A = torch.tensor(find(meta, 'box_amplitude'), dtype=torch.float64)
+        D = torch.tensor(find(meta, 'box_dims'), dtype=torch.float64)
+        summ = json.loads((d / 'summary.json').read_text())
+        k = summ['box_speed']['speed_k']
+        tr = torch.load(d / 'trajectories.pt', weights_only=False)['traj'].double()
+        eps = [r for r in json.loads((d / 'episodes.json').read_text()) if r['set'] == 'heldout' and r['cond'] == 'normal']
+        n_over = n_ok = 0
+        err, zs = 0., []
+        for r in eps:
+            g = torch.Generator(device='cuda').manual_seed(r['seed'])
+            ph = (torch.rand(5, generator=g, device='cuda') * 2 * math.pi).double().cpu()
+            fr = (torch.tensor(SLIT_FREQ, device='cuda') *
+                  (.8 + .4 * torch.rand(5, generator=g, device='cuda'))).double().cpu() * k
+            e = r['env']
+            T = int((tr[:, e, 6] > 0).sum())
+            tt = (torch.arange(T, dtype=torch.float64) + 1) * 6 / 62
+            P = C[None] + A[None] * torch.sin(ph[None] + fr[None] * tt[:, None])[..., None]
+            if T > 1:
+                err = max(err, float((P[:-1, :2, 1] - tr[:T - 1, e, 4:6]).abs().max()))
+            x, y, z = tr[:T, e, 0, None], tr[:T, e, 1, None], tr[:T, e, 2, None]
+            over = (((x - P[..., 0]).abs() < D[:, 0] / 2 + 0.2) & ((y - P[..., 1]).abs() < D[:, 1] / 2 + 0.2) &
+                    (z > P[..., 2] + D[:, 2] / 2 + 0.2))
+            if over.any():
+                n_over += 1
+                n_ok += r['outcome'] == 'success'
+                zs += z.expand_as(over)[over].tolist()
+        zz = f'{min(zs):.3f} / {sum(zs) / len(zs):.3f}' if zs else '—'
+        print(f"| {name} | {100 * summ['heldout/normal']['frac_mid_above_box']:.1f} | {n_over}/{len(eps)} | {n_ok} | "
+              f"{zz} | {err:.1e} |")
+
+
+def oobcurve(names, every=100):
+    """Training-side ceiling / floor / side-wall exit rates (% of finished episodes) per `every` iterations."""
+    print(f'| run | ceiling exits per {every} it (%) | floor | side wall | success |')
+    print('|---|---|---|---|---|')
+    for name in names:
+        env = [json.loads(line) for line in open(inner(name) / 'env_log.jsonl')]
+        def win(key):       # '—' where the run predates the per-kind out-of-bounds log (7.17 and earlier)
+            out = []
+            for i in range(0, len(env), every):
+                w = [r for r in env[i:i + every] if r.get(key) is not None]
+                n = sum(r['episodes'] for r in w)
+                out.append(f"{100 * sum(r[key] * r['episodes'] for r in w) / n:.1f}" if n else '—')
+            return ' / '.join(out)
+        print(f"| {name} | {win('oob_ceiling')} | {win('oob_floor')} | {win('oob_side')} | {win('succ')} |")
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
-    p.add_argument('what', choices=['bench', 'curve', 'report', 'training', 'traj', 'ceiling', 'altcmp', 'altall'])
+    p.add_argument('what', choices=['bench', 'curve', 'report', 'training', 'traj', 'ceiling', 'altcmp', 'altall', 'stress',
+                                     'slit', 'oobcurve'])
     p.add_argument('names', nargs='+')
     p.add_argument('--every', type=int, default=10)
     a = p.parse_args()
@@ -438,6 +548,12 @@ if __name__ == '__main__':
         altcmp(*a.names)
     elif a.what == 'altall':
         altall(names=None if a.names == ['all'] else a.names)
+    elif a.what == 'stress':
+        stress(a.names)
+    elif a.what == 'slit':
+        slit(a.names)
+    elif a.what == 'oobcurve':
+        oobcurve(a.names)
     else:
         for name in a.names:
             curve(name, a.every)
