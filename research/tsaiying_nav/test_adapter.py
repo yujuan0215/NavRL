@@ -115,8 +115,8 @@ def test_decoding():
         world = utils.vec_to_world(local, d[None, None]).reshape(3)
         torch.testing.assert_close(out.velocity[:2], world[:2])
         assert abs(out.velocity[2].item() - max(-.45, min(.45, 1.5 * (1.2 - z)))) < 1e-6
-        assert abs(out.yaw_rate - a[2].item() * .5) < 1e-6
-    print('PASS action decoding matches training (goal-frame xy, altitude hold, yaw-rate request)')
+        assert abs(out.yaw_target - a[2].item() * .5 * math.pi) < 1e-6
+    print('PASS action decoding matches training (goal-frame xy, altitude hold, heading request)')
 
 
 def fake_checkpoint(state_dim):
@@ -189,7 +189,7 @@ def test_real_checkpoints(paths):
         obs['dynamic_valid'][:] = False
         velocity = controller(obs)
         print(f'PASS strict load + inference {path}: velocity={velocity.tolist()} '
-              f'yaw_rate_requested={controller.last_yaw_rate:.3f}')
+              f'yaw_target_requested={controller.last_yaw_target:.3f}')
 
 
 def test_configs():

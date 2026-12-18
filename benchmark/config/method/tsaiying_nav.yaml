@@ -6,5 +6,5 @@ yaw_frame: goal             # heading features relative to the assigned goal fra
 direction_mode: assigned    # goal frame fixed per assigned goal or waypoint, as in training
 altitude_target: 1.2        # m, training altitude hold
 vertical_limit: 0.45        # m/s, canonical vertical envelope
-yaw_mode: hold              # the shared XYZ interface cannot carry the checkpoint's yaw-rate output
+yaw_mode: hold              # the shared XYZ interface cannot carry the checkpoint's heading-target output
 goal_change_tolerance: 0.001

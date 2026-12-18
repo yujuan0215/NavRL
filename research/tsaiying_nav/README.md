@@ -29,12 +29,12 @@ name (`compose(config_name='tsaiying_nav_s0')`).
 | Dynamic slots | canonical opaque 5×10, goal frame | same packing (`ppo_inputs`) | matches |
 | Goal frame | fixed at the assigned goal (`target_dir`) | `ppo` path recomputes per step | adapter keeps it per goal (`direction_mode`) |
 | Actor/critic inputs | shared feature extractor on canonical opaque inputs | canonical opaque | matches; reward used simulator truth (allowed) |
-| Action | goal-frame vx·1.2, vy·0.8, yaw rate ·0.5 rad/s, altitude hold 1.5·(1.2−z) | world XYZ m/s, Lee holds yaw | adapter for XYZ; **yaw request cannot be applied** |
+| Action | goal-frame vx·1.2, vy·0.8, absolute heading target ·0.5·π rad, altitude hold 1.5·(1.2−z) | world XYZ m/s, Lee holds yaw | adapter for XYZ; **yaw request cannot be applied** |
 | Velocity limits | horizontal norm 1.3038, vertical 0.45 | same | matches |
 | Timing | 62 Hz, one action per tick | same | matches |
 | Training task | start (−4.4, 0) → goal (−0.5, 0), one crossing mover, 768 ticks | full warehouse, A* waypoints, 5 movers | **re-evaluation and retraining required** |
 
-The yaw request is logged (`controller.last_yaw_rate`) and dropped, which is the `fixed_yaw` condition of the
+The yaw request is logged (`controller.last_yaw_target`) and dropped (Lee holds the +x start heading). The original `fixed_yaw` condition forced a2 = 0, i.e. heading target 0, which is the same as holding the +x heading, and is the condition of the
 original research evaluation. Results through this adapter are zero-shot transfer, not the trained operating point.
 
 ## Commands (5060, from a staged full checkout)
@@ -73,6 +73,6 @@ the allocator reset the per-goal frame. Blockers before a meaningful multi-UAV r
 ## Proposed shared change for group discussion
 
 An optional per-UAV yaw command in the local-method interface (for example `__call__` may return
-`(velocity_xyz, target_yaw)` or a `yaw_rate`), passed to the Lee controller's `target_yaw`, with a declared rate
+`(velocity_xyz, target_yaw)` or a `yaw_target`), passed to the Lee controller's `target_yaw`, with a declared rate
 limit. Without it, methods that steer their sensor can only be compared in a research launcher, as the RQ1
 `run_s1_shared.py` already does.

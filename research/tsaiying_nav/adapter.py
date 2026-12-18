@@ -10,9 +10,10 @@ Information: the instance reads only the legal per-UAV packet (ego, depth, hit, 
 The checkpoint's actor and critic were trained on the same canonical opaque inputs (shared feature extractor),
 so no privileged input is needed or available here.
 
-Yaw: the checkpoint also outputs a yaw rate. The shared interface carries three world velocity components and
-the Lee controller holds the current yaw, so the yaw request is logged and NOT applied (``yaw_mode: hold``).
-That equals the ``fixed_yaw`` condition of the original research evaluation, not the trained operating point.
+Yaw: the checkpoint also outputs an absolute heading target (a2 * pi / 2 rad). The shared interface carries three
+world velocity components and the Lee controller holds the current yaw, so the request is logged and NOT applied
+(``yaw_mode: hold``). With the +x start heading this is close to the trained operating point whenever the policy
+commands a small heading; otherwise it differs (the original ``fixed_yaw`` condition forced a2 = 0).
 """
 import os
 from pathlib import Path
@@ -102,7 +103,7 @@ class TsaiyingNavController:
         # map_prior is deliberately ignored: the local policy uses its assigned goal and the sensor packet only.
         self.goal = None
         self.direction = None
-        self.log = dict(seed=seed, goal_updates=0, steps=0, yaw_rate_requested_abs_sum=0.)
+        self.log = dict(seed=seed, goal_updates=0, steps=0, yaw_target_requested_abs_sum=0.)
 
     def _update_goal(self, ego, goal):
         changed = self.goal is None or (goal - self.goal).norm() > self.config['goal_change_tolerance']
@@ -126,8 +127,8 @@ class TsaiyingNavController:
         out = decode(td['agents', 'action_normalized'], self.direction, ego[2],
                      float(self.config['altitude_target']), float(self.config['vertical_limit']))
         self.log['steps'] += 1
-        self.log['yaw_rate_requested_abs_sum'] += abs(out.yaw_rate)
-        self.last_yaw_rate = out.yaw_rate
+        self.log['yaw_target_requested_abs_sum'] += abs(out.yaw_target)
+        self.last_yaw_target = out.yaw_target
         return out.velocity
 
 
