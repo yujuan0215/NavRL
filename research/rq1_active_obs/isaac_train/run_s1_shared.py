@@ -37,7 +37,7 @@ def parse():
     p.add_argument('--label', default='')
     p.add_argument('--alt-safety', action='store_true', help='evaluation-only altitude safety filter (default off)')
     p.add_argument('--full-safety', action='store_true', help='altitude + wall safety filter (default off)')
-    p.add_argument('--speed', choices=['k100', 'k125', 'k150', 'k200'], default=None,
+    p.add_argument('--speed', choices=['k075', 'k100', 'k125', 'k150', 'k200'], default=None,
                    help="box speed variant (default: the checkpoint's training speed)")
     return p.parse_args()
 

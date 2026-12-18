@@ -5,7 +5,9 @@
 #   rq1_obsheight: h044 (shared 0.44 m cube) | h100 | h240 (taller boxes, same 0.44 m footprint)
 #   rq1_train:     base (start at B01) | rs (shared training-mode random start) | rs + timeout penalty
 #                  (training only; evaluation always composes base)
-#   rq1_speed:     k100 (shared frequency multipliers) | k125 | k150 | k200 (multipliers x k)
+#   rq1_speed:     k100 (shared frequency multipliers) | k075 | k125 | k150 | k200 (multipliers x k)
+#                  | krand (per-episode random k, training only)
+#   rq1_ppo:       const (train.py defaults) | anneal (lr / entropy coefficient fall linearly late in training)
 # Staged into benchmark/config/ by isaac_train/run_train.sh; used by train_s1.py / eval_s1.py only.
 defaults:
   - sensor: reference
@@ -19,6 +21,7 @@ defaults:
   - rq1_obsheight: h044
   - rq1_train: base
   - rq1_speed: k100
+  - rq1_ppo: const
   - _self_
 
 protocol: canonical

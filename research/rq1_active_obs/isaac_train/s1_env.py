@@ -26,6 +26,9 @@ scene, Hummingbird, terrain, shelf boxes and ray caster. Differences, all resear
   x ~ U(-6.5, 5.0), y ~ 0.2 * (U - 0.5), z = 1.2; back to x = -6.5 if within 0.8 m of a box (here: the episode's
   own boxes at t = 0). `timeout_penalty`: extra -r_timeout when the episode ends by the time limit.
   `ttc_w` / `ttc_horizon` / `ttc_dist` (rstpttc, 7.19): the s1_ttc time-to-collision penalty (reward only).
+* Box speed (group rq1_speed): frequencies drawn with the shared rule, then x k. `random` (krand, 7.20; training
+  only): every episode draws its own k ~ U(lo, hi) (CPU generator seeded with the episode seed + SPEED_SEED_OFFSET);
+  hi follows the iteration (`set_speed_iteration`): hi_start until ramp_start, linear to hi_end at ramp_end, then fixed.
 """
 import math
 from dataclasses import dataclass, asdict
@@ -63,6 +66,7 @@ class RewardCfg:
 # shared WarehouseEnv training-mode start rule (warehouse_env.py _reset_idx, training_task)
 RS_X0, RS_XSPAN, RS_YSPAN, RS_NEAR = -6.5, 11.5, 0.2, 0.8
 START_SEED_OFFSET = 3 * 10 ** 9     # start draw generator: CPU, seeded with episode seed + offset
+SPEED_SEED_OFFSET = 5 * 10 ** 9     # krand: per-episode k draw generator: CPU, seeded with episode seed + offset
 
 
 def box_geometry(config):
@@ -126,6 +130,11 @@ class RQ1S1Env(WarehouseEnv):
         self.box_seen = None        # (N, K) boxes visible in the last observation (only with the TTC penalty)
         self.ttc_stats = [0.0, 0.0, 0.0]    # TTC penalty: sum, decisions penalised, active decisions (since flush)
         self.speed_k = float(config.rq1_speed.k)          # rq1_speed: frequency multipliers x k
+        sr = config.rq1_speed.get('random')
+        self.speed_random = None if (sr is None or seeds is not None) else {k: float(v) for k, v in sr.items()}
+        self.speed_hi = self.speed_random['hi_start'] if self.speed_random else None
+        self.speed_draws = []           # krand: k of every episode begun (training log)
+        self.vis_log = None             # list -> per-decision (N, K) box visibility of the acted-on observation
         self.reset_on_done, self.no_look = reset_on_done, no_look
         super().__init__(cfg)
         from omni_drones.controllers import LeePositionController
@@ -155,6 +164,7 @@ class RQ1S1Env(WarehouseEnv):
                 assert self.seed_base > rng[-1], 'training seeds must not overlap evaluation seeds'
         z = lambda *s, **kw: torch.zeros(*s, device=dev, **kw)
         self.box_phase, self.box_freq = z(N, K), z(N, K)
+        self.ep_k = torch.full((N,), self.speed_k, device=dev)
         self.box_pos, self.box_vel = z(N, K, 3), z(N, K, 3)
         self._box_state = z(K, N, 13)
         self._box_state[..., 3] = 1.
@@ -227,7 +237,13 @@ class RQ1S1Env(WarehouseEnv):
             seed = self._next_seed(i)
             self.ep_seed[i] = seed
             self.box_phase[i], self.box_freq[i] = self.drawer.draw(seed)
-            self.box_freq[i] *= self.speed_k
+            k = self.speed_k
+            if self.speed_random:
+                u = float(torch.rand(1, generator=torch.Generator().manual_seed(int(seed) + SPEED_SEED_OFFSET)))
+                k = self.speed_random['lo'] + (self.speed_hi - self.speed_random['lo']) * u
+                self.speed_draws.append(k)
+            self.ep_k[i] = k
+            self.box_freq[i] *= k
         n = len(ids)
         self.tick[ids] = 0
         self._move_boxes()                                       # the new episodes' boxes at t = 0
@@ -262,13 +278,19 @@ class RQ1S1Env(WarehouseEnv):
         self.state = self.drone.get_state(env_frame=False)
         self.prev_dist[ids] = (self.goal - pos[:, 0]).norm(dim=-1)
 
+    def set_speed_iteration(self, it):
+        """krand: upper end of the k range at training iteration `it`."""
+        r = self.speed_random
+        f = min(max((it - r['ramp_start']) / max(r['ramp_end'] - r['ramp_start'], 1), 0.0), 1.0)
+        self.speed_hi = r['hi_start'] + (r['hi_end'] - r['hi_start']) * f
+
     # ---- packet / observation
     def packet(self):
         data = self.lidar.data
         origins, rays, hits = data.pos_w, self.lidar._ray_directions_w, data.ray_hits_w
         static = (hits - origins[:, None]).norm(dim=-1)
         dists = box_hits(origins, rays, self.box_pos, self.box_dims)
-        if self.reward_cfg.ttc_w > 0:
+        if self.reward_cfg.ttc_w > 0 or self.vis_log is not None:
             self.box_seen = box_visibility(static, dists, self.lidar_range)
         depth, hit, rows, valid = visible_surfaces_batched(origins, static, dists, self.box_pos, self.box_vel,
                                                            self.box_dims, self.lidar_range, SLOTS)
@@ -298,7 +320,8 @@ class RQ1S1Env(WarehouseEnv):
         shelf = segment_box(prev[:, None], pos[:, None], self._lows - self.pad, self._highs + self.pad).any(-1)
         start, end = prev[:, None] - prev_boxes, pos[:, None] - boxes
         ext = (self.box_dims / 2 + self.pad).expand_as(start)
-        box = segment_box(start, end, -ext, ext).any(-1)
+        self.box_hits = segment_box(start, end, -ext, ext)          # (N, K): which box (diagnostics)
+        box = self.box_hits.any(-1)
         bx, by, zmin, zmax = self.bounds
         out = (pos[:, 0].abs() > bx) | (pos[:, 1].abs() > by) | (pos[:, 2] < zmin) | (pos[:, 2] > zmax)
         return shelf, box, out
@@ -322,6 +345,9 @@ class RQ1S1Env(WarehouseEnv):
         end_pos, end_vel, end_box = self.state[:, 0, :3].clone(), self.state[:, 0, 7:10].clone(), self.box_pos.clone()
         end_bvel = self.box_vel.clone()
         seen = self.box_seen        # visibility in the observation this decision acted on (TTC penalty)
+        if self.vis_log is not None:
+            self.vis_log.append(seen.clone())
+        hit_box = torch.full((N,), -1, dtype=torch.long, device=dev)
         end_tick = self.tick.clone()
         for _ in range(DECISION_TICKS):
             if w is not None:
@@ -358,6 +384,7 @@ class RQ1S1Env(WarehouseEnv):
             end_box = torch.where(new[:, None, None], self.box_pos, end_box)
             end_bvel = torch.where(new[:, None, None], self.box_vel, end_bvel)
             end_tick = torch.where(new, self.tick, end_tick)
+            hit_box = torch.where(new & bo, self.box_hits.float().argmax(-1), hit_box)
             # evaluator metrics (run_rq1.py definitions): unpadded shelves / boxes, drone centre; path length
             track = ~done & ~idle | new
             acc = self.acc
@@ -419,7 +446,7 @@ class RQ1S1Env(WarehouseEnv):
         acc['abs_yaw'] += torch.where(idle, 0., yaw.abs()); acc['n'] += (~idle).float()
 
         info = dict(success=success, collision=collision, shelf=shelf_c, box=box_c, oob=oob, timeout=timeout,
-                    ceiling=ceiling, floor=floor)
+                    ceiling=ceiling, floor=floor, box_index=hit_box)
         ended = done.nonzero().squeeze(-1)
         if len(ended):
             self._record(ended, info, end_tick, end_pos)
@@ -437,6 +464,7 @@ class RQ1S1Env(WarehouseEnv):
         slots = ids.tolist()
         final = end_pos[ids].tolist()
         starts = self.start_pos[ids].tolist()
+        ks = self.ep_k[ids].tolist()
         for j in range(len(ids)):
             outcome = next((k for k in ('success', 'shelf', 'box', 'oob', 'timeout') if cols[k][j]), None)
             self.records.append(dict(
@@ -448,7 +476,8 @@ class RQ1S1Env(WarehouseEnv):
                 if outcome == 'oob' else None,
                 max_z=acc['max_z'][j], mean_abs_yaw=acc['abs_yaw'][j] / max(acc['n'][j], 1.0),
                 path_m=acc['path'][j], min_static_m=acc['min_static'][j], min_dynamic_m=acc['min_dyn'][j],
-                final=[round(c, 3) for c in final[j]], start=[round(c, 3) for c in starts[j]]))
+                final=[round(c, 3) for c in final[j]], start=[round(c, 3) for c in starts[j]],
+                box_index=cols['box_index'][j] if outcome == 'box' else None, k=ks[j]))
 
     def describe(self):
         return dict(num_envs=self.num_envs, dt=self.dt, decision_ticks=DECISION_TICKS,
@@ -461,4 +490,4 @@ class RQ1S1Env(WarehouseEnv):
                     reward=asdict(self.reward_cfg), no_look=self.no_look if isinstance(self.no_look, bool) else 'mask', start=self.start.tolist(),
                     goal=self.goal.tolist(), tolerance=self.radius, padding=self.pad, bounds=self.bounds,
                     max_episode_time_s=self.t_max, train_variant=self.train_variant, random_start=self.random_start,
-                    speed=self.bench_config.rq1_speed.name, speed_k=self.speed_k)
+                    speed=self.bench_config.rq1_speed.name, speed_k=self.speed_k, speed_random=self.speed_random)

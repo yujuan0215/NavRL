@@ -1,0 +1,2 @@
+# PPO schedule (RQ1 7.20): constant train.py defaults (lr 3e-4, entropy coefficient 0.01) for every iteration.
+name: const

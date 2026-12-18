@@ -1,0 +1,3 @@
+# Box speed variant (RQ1 7.20): frequency multipliers of the shared rule x 0.75 (see k150.yaml).
+name: k075
+k: 0.75

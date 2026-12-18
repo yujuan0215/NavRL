@@ -53,10 +53,12 @@ def parse():
     p.add_argument('mode', choices=['smoke', 'bench', 'train', 'check'])
     p.add_argument('--action', choices=['rq1_yaw', 'shared'], default='rq1_yaw')
     p.add_argument('--obsheight', choices=['h044', 'h100', 'h240'], default='h044')
-    p.add_argument('--speed', choices=['k100', 'k125', 'k150', 'k200'], default='k100',
+    p.add_argument('--speed', choices=['k075', 'k100', 'k125', 'k150', 'k200', 'krand'], default='k100',
                    help='box speed variant (rq1_speed): frequency multipliers x k')
     p.add_argument('--train', choices=['base', 'rs', 'rstp', 'tp', 'rstpttc'], default='base',
                    help='training variant (rq1_train group); evaluation always uses base')
+    p.add_argument('--ppo', choices=['const', 'anneal'], default='const',
+                   help='PPO schedule (rq1_ppo): anneal = lr and entropy coefficient fall linearly late in training')
     p.add_argument('--safety', choices=['none', 'full'], default='none',
                    help='full: the s1_evalopts altitude + wall safety filter inside the training env (default none)')
     p.add_argument('--stop-zero-success-at', type=int, default=0,
@@ -83,7 +85,8 @@ def compose(args):
     with initialize_config_dir(config_dir=str(ROOT / 'benchmark/config'), version_base=None):
         config = hydra_compose(config_name='rq1_s1', overrides=[
             'scenario=warehouse_single', f'rq1_action={args.action}', f'rq1_obsheight={args.obsheight}',
-            f"rq1_train={getattr(args, 'train', 'base')}", f"rq1_speed={getattr(args, 'speed', None) or 'k100'}"])
+            f"rq1_train={getattr(args, 'train', 'base')}", f"rq1_speed={getattr(args, 'speed', None) or 'k100'}",
+            f"rq1_ppo={getattr(args, 'ppo', None) or 'const'}"])
     OmegaConf.set_struct(config, True)
     OmegaConf.set_struct(config.method, False)
     scenario = resolve(config)            # shared check: canonical scenario geometry and trajectories
@@ -120,6 +123,8 @@ class VecEnv:
     def __init__(self, env, log_path, horizon, deadline=None, stop_zero_success_at=0):
         self.env, self.horizon, self.deadline = env, horizon, deadline
         self.stop_at, self.any_success = stop_zero_success_at, False
+        self.schedule = None            # callable(it) at the start of each iteration (rq1_ppo anneal)
+        self.sched_state = {}           # logged: current lr / entropy coefficient
         self.obs_dim, self.act_dim = env.obs_dim, env.act_dim
         self.log = open(log_path, 'a') if log_path else None
         self.n = 0
@@ -138,6 +143,12 @@ class VecEnv:
         return self.env.obs
 
     def step(self, action):
+        if self.n % self.horizon == 0:                 # start of training iteration it: schedules
+            it = self.n // self.horizon
+            if self.env.speed_random:
+                self.env.set_speed_iteration(it)
+            if self.schedule is not None:
+                self.schedule(it)
         out = self.env.decision_step(action)
         self.n += 1
         if self.n % self.horizon == 0:
@@ -171,6 +182,10 @@ class VecEnv:
                    start_drawn=len(sx), start_x_mean=mean(sx),
                    start_at_base=(sum(abs(x - START_BASE_X) < 1e-3 for x in sx) / len(sx) if sx else None),
                    start_x_hist=hist, oob_ceiling=kind('ceiling'), oob_floor=kind('floor'), oob_side=kind('side'))
+        if self.env.speed_random:
+            kd, self.env.speed_draws = self.env.speed_draws, []
+            rec.update(speed_hi=self.env.speed_hi, k_drawn=len(kd), k_mean=mean(kd), k_max=max(kd) if kd else None)
+        rec.update(self.sched_state)
         st = getattr(self.env, 'ttc_stats', None)
         if st is not None and self.env.reward_cfg.ttc_w > 0:      # TTC penalty (rstpttc): mean per active decision
             rec.update(ttc_mean=st[0] / max(st[2], 1), ttc_frac=st[1] / max(st[2], 1))
@@ -189,7 +204,8 @@ def cond_name(args):
     train = getattr(args, 'train', 'base')
     return (f"s1_{'yaw' if args.action == 'rq1_yaw' else 'fix'}_{args.obsheight}" + ('' if train == 'base' else f'_{train}')
             + ('_safe' if getattr(args, 'safety', 'none') == 'full' else '')
-            + ('' if (getattr(args, 'speed', None) or 'k100') == 'k100' else f'_{args.speed}'))
+            + ('' if (getattr(args, 'speed', None) or 'k100') == 'k100' else f'_{args.speed}')
+            + ('' if (getattr(args, 'ppo', None) or 'const') == 'const' else f'_{args.ppo}'))
 
 
 def build_env(args, config, scenario, **kw):
@@ -215,6 +231,7 @@ def checkpoint_cfg(env, args):
                 box_center=d['box_center'], box_amplitude=d['box_amplitude'], decision_ticks=d['decision_ticks'],
                 yaw_rate_max=d['yaw_rate_max'], yaw_lead_max=d['yaw_lead_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
                 train=d['train_variant'], random_start=d['random_start'], safety=getattr(args, 'safety', 'none'), speed=d['speed'], speed_k=d['speed_k'],
+                speed_random=d['speed_random'], ppo=getattr(args, 'ppo', 'const'),
                 head_unlock=list(HEAD_UNLOCK) if args.action == 'rq1_yaw' else None)
 
 
@@ -438,6 +455,30 @@ def train_mode(args, config, scenario):
                  stop_zero_success_at=args.stop_zero_success_at)
     conds = {cond: checkpoint_cfg(env, args)}
     _, train = load_trainer(HERE / 'train.py', conds, lambda *a_, **k_: vec)
+    targs = train_args(args, args.output_dir)
+    pc = config.rq1_ppo
+    adam = torch.optim.Adam
+    if pc.name == 'anneal':
+        # train.py unchanged: record the Adam it creates; at the start of each iteration set its lr and the args.ent
+        # the loss reads. Before `start` both stay at the train.py defaults (identical to const).
+        holder = {}
+
+        class RecordingAdam(adam):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                holder['opt'] = self
+
+        torch.optim.Adam = RecordingAdam
+        lr0, ent0, a0, last = PPO['lr'], PPO['ent'], int(pc.start), args.iters - 1
+
+        def schedule(it):
+            f = min(max((it - a0) / max(last - a0, 1), 0.0), 1.0)
+            lr = lr0 + (float(pc.lr_end) - lr0) * f
+            targs.ent = ent0 + (float(pc.ent_end) - ent0) * f
+            for g in holder['opt'].param_groups:
+                g['lr'] = lr
+            vec.sched_state.update(lr=lr, ent_coef=targs.ent)
+        vec.schedule = schedule
     meta = json.loads((args.output_dir / 'rq1_train.json').read_text())
     meta.update(cond=cond, checkpoint_cfg=conds[cond], ppo=dict(PPO, horizon=args.horizon, iters=args.iters,
                 num_envs=args.num_envs, seed=args.seed, save_every=args.save_every), time_limit_s=args.time_limit)
@@ -445,7 +486,7 @@ def train_mode(args, config, scenario):
     stopped, early = False, None
     t0 = time.time()
     try:
-        train(train_args(args, args.output_dir))
+        train(targs)
     except Deadline:
         stopped = True
     except EarlyStop as e:
@@ -454,6 +495,7 @@ def train_mode(args, config, scenario):
         ck = run_dir / f'policy_it{args.stop_zero_success_at}.pt'
         shutil.copyfile(ck, run_dir / 'policy.pt')
         early = dict(at_iteration=e.args[0], reason='training success 0 throughout (hovering)', policy_pt_from=ck.name)
+    torch.optim.Adam = adam
     meta.update(stopped_at_time_limit=stopped, early_stop=early, train_wall_s=time.time() - t0,
                 train_seeds_used=[getattr(env, 'seed_base', None), env.seed_next - 1],
                 torch_max_allocated_gb=torch.cuda.max_memory_allocated() / 2 ** 30)
@@ -473,7 +515,7 @@ def main():
     OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
     provenance = dict(label=args.label, argv=sys.argv, mode=args.mode, action=args.action, obsheight=args.obsheight,
                       train=args.train, stop_zero_success_at=args.stop_zero_success_at, safety=args.safety,
-                      speed=args.speed,
+                      speed=args.speed, ppo=args.ppo,
                       num_envs=args.num_envs, seed=args.seed,
                       shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                       research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),

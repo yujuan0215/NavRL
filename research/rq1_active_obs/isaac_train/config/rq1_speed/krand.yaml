@@ -1,0 +1,12 @@
+# Box speed variant krand (RQ1 7.20; training only, evaluation always uses a fixed kXXX): each episode of each
+# environment draws its own k ~ U(lo, hi), multiplied on the frequencies drawn with the shared rule (base x
+# U(0.8, 1.2)). hi = hi_start for iterations < ramp_start, linear to hi_end at ramp_end, then fixed:
+# k in [0.75, 1.25] for iterations 0-400, widening to [0.75, 2.0] at 1000.
+name: krand
+k: 1.0
+random:
+  lo: 0.75
+  hi_start: 1.25
+  hi_end: 2.0
+  ramp_start: 400
+  ramp_end: 1000

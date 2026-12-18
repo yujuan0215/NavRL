@@ -1,0 +1,8 @@
+# PPO schedule anneal (RQ1 7.20, convergence): iterations before `start` exactly as const (lr 3e-4, entropy
+# coefficient 0.01); from `start` to the last iteration both fall linearly, reaching lr_end / ent_end at the last
+# iteration. train.py itself is unchanged: train_s1.py sets the Adam learning rate and the args.ent the loss reads
+# at the start of each iteration.
+name: anneal
+start: 800
+lr_end: 3.0e-5
+ent_end: 1.0e-3

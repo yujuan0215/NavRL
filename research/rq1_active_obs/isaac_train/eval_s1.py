@@ -43,7 +43,9 @@ def parse():
     p.add_argument('--alt-safety', action='store_true', help='evaluation-only altitude safety filter (default off)')
     p.add_argument('--tick-diag', action='store_true', help='write per-tick diagnostics to ticks.pt')
     p.add_argument('--full-safety', action='store_true', help='altitude + wall safety filter (default off)')
-    p.add_argument('--speed', choices=['k100', 'k125', 'k150', 'k200'], default=None,
+    p.add_argument('--vis-diag', action='store_true',
+                   help='write per-decision box visibility (observation the policy acted on) to visibility.pt')
+    p.add_argument('--speed', choices=['k075', 'k100', 'k125', 'k150', 'k200'], default=None,
                    help="box speed variant (default: the checkpoint's training speed)")
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--label', default='')
@@ -150,6 +152,9 @@ def main():
             hook = s1_evalopts.LeeHook(env.lee, env, diag=args.tick_diag, mode=safety_mode(args))
             env.lee = hook
         env.traj_log = []
+        if args.vis_diag:
+            env.vis_log = []
+            env.observe()       # recompute the first observation's packet with visibility on (same observation)
         h = pol.init_h(N, dev)
         first = torch.ones(N, dtype=torch.bool, device=dev)
         with torch.no_grad():
@@ -178,6 +183,10 @@ def main():
         torch.save(dict(traj=traj, columns=['x', 'y', 'z', 'yaw', 'box0_y', 'box1_y', 'active'], seeds=seeds,
                         conds=conds), args.output_dir / 'trajectories.pt')
         assert [r['env'] for r in rows] == list(range(N)) and all(r['seed'] == seeds[r['env']] for r in rows)
+        if args.vis_diag:
+            torch.save(dict(visible=torch.stack(env.vis_log).cpu(), seeds=seeds, conds=conds,
+                            note='(T, N, K) per decision: box visible in the observation the policy acted on'),
+                       args.output_dir / 'visibility.pt')
         if hook is not None and hook.rows:
             torch.save(dict(ticks=torch.stack(hook.rows).cpu(), columns=s1_evalopts.TICK_COLUMNS, seeds=seeds,
                             conds=conds, dt=env.dt), args.output_dir / 'ticks.pt')
