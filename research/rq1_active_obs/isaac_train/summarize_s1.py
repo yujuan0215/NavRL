@@ -11,6 +11,9 @@
   ~/miniforge3/bin/python summarize_s1.py stress NAME [NAME ...]      (stress_<k>_NAME runs of run_718.sh, box speed x k)
   ~/miniforge3/bin/python summarize_s1.py slit NAME [NAME ...]        (h100: episodes over a box through the top slit)
   ~/miniforge3/bin/python summarize_s1.py oobcurve NAME [NAME ...]    (ceiling / floor / wall exits per 100 training it)
+  ~/miniforge3/bin/python summarize_s1.py evaltable EVAL_DIR [...]    (7.20 per-evaluation row + mean over seeds _s<d>)
+  ~/miniforge3/bin/python summarize_s1.py boxhits EVAL_DIR [...]      (box collisions: box, place, visibility, motion)
+  ~/miniforge3/bin/python summarize_s1.py logstd RUN [RUN ...]        (action std per 100 iterations from checkpoints)
 """
 import argparse
 import csv
@@ -97,11 +100,11 @@ def learned_iteration(env_log, window=10, level=0.5):
 RETREAT_M, RETREAT_BEFORE_X = 1.0, -2.0
 
 
-def retreats(name, set_='heldout', cond='normal'):
+def retreats(name, set_='heldout', cond='normal', eval_dir=None):
     """Hesitate-and-back-off episodes: before first reaching x = -2, the drone moved back toward the base (-x) by more
     than 1 m from the furthest x it had reached (per-decision trajectory of the eval run)."""
     import torch
-    d = RUNS / f'{name}_eval'
+    d = RUNS / (eval_dir or f'{name}_eval')
     t = torch.load(d / 'trajectories.pt', weights_only=False)
     tr = t['traj']
     eps = json.loads((d / 'episodes.json').read_text())
@@ -526,10 +529,162 @@ def oobcurve(names, every=100):
         print(f"| {name} | {win('oob_ceiling')} | {win('oob_floor')} | {win('oob_side')} | {win('succ')} |")
 
 
+def junction_summary(eval_dir):
+    """traj() numbers for one eval run (held-out, normal): per cross-aisle the episodes that waited in front, their
+    mean wait (s), and the fraction of entries with the sweeping box moving away."""
+    import torch
+    d = RUNS / eval_dir
+    t = torch.load(d / 'trajectories.pt', weights_only=False)
+    tr = t['traj']
+    eps = [r for r in json.loads((d / 'episodes.json').read_text()) if r['set'] == 'heldout' and r['cond'] == 'normal']
+    dt = 6 / 62
+    out = {}
+    for cx, bcol, label in CROSS:
+        edge = cx - CROSS_HALF
+        waits, away = [], []
+        for r in eps:
+            e = r['env']
+            x, y, act = tr[:, e, 0], tr[:, e, 1], tr[:, e, 6] > 0
+            T = int(act.sum())
+            x, y, by = x[:T], y[:T], tr[:T, e, bcol]
+            inwin = (x >= edge - APPROACH_M) & (x < edge)
+            if not inwin.any():
+                continue
+            ent = (x >= edge).nonzero()
+            k_in = int(ent[0, 0]) if len(ent) else T
+            sp = torch.zeros(T)
+            sp[1:] = ((x[1:] - x[:-1]) ** 2 + (y[1:] - y[:-1]) ** 2).sqrt() / dt
+            run = best = 0
+            for v in (inwin & (sp < SLOW))[:k_in].int().tolist():
+                run = run + 1 if v else 0
+                best = max(best, run)
+            if best >= WAIT_DEC:
+                waits.append(best * dt)
+            if len(ent):
+                gap = float(by[k_in] - y[k_in])
+                vb = float(by[k_in] - by[max(k_in - 1, 0)])
+                away.append((gap > 0) == (vb > 0) if vb != 0 else False)
+        out[cx] = dict(n_wait=len(waits), mean_wait=sum(waits) / len(waits) if waits else None,
+                       away=sum(away) / len(away) if away else None, entries=len(away))
+    return out
+
+
+def evaltable(dirs):
+    """7.20: one row per eval run (held-out 200 normal; no_look; junctions; back-offs) and the mean over the seeds."""
+    import re
+    import statistics as st
+    pc = lambda v: '—' if v is None else f'{100 * v:.1f}'
+    f1 = lambda v: '—' if v is None else f'{v:.2f}'
+    print('| eval | held-out succ / shelf / box / ceil / floor / side / timeout (%) | no_look succ (%) | shared 12 succ (%) | '
+          'arrival s | x=-2: waited / mean wait s / box leaving at entry (%) | x=+2: waited / mean wait s / leaving (%) | '
+          'back off > 1 m before x=-2 |')
+    print('|---|---|---|---|---|---|---|---|')
+    groups = {}
+    for d in dirs:
+        ev = json.loads((RUNS / d / 'summary.json').read_text())
+        h, nl, sh = ev['heldout/normal'], ev.get('heldout/no_look'), ev.get('shared/normal')
+        j = junction_summary(d)
+        rt = retreats(None, eval_dir=d)
+        a, b = j[-2.0], j[2.0]
+        print(f"| {d} | {pc(h['success'])} / {pc(h['shelf'])} / {pc(h['box'])} / {pc(h['oob_ceiling'])} / "
+              f"{pc(h['oob_floor'])} / {pc(h['oob_side'])} / {pc(h['timeout'])} | {pc(nl and nl['success'])} | "
+              f"{pc(sh and sh['success'])} | {f1(h['arrival_s'])} | {a['n_wait']} / {f1(a['mean_wait'])} / {pc(a['away'])} | "
+              f"{b['n_wait']} / {f1(b['mean_wait'])} / {pc(b['away'])} | {rt[0]}/{rt[1]} |")
+        groups.setdefault(re.sub(r'_s\d(?=_|$)', '_s*', d), []).append((h, nl, j, rt))
+    print('\n| group (mean over seeds) | n | held-out succ mean ± sd | box | shelf | ceil + floor + side | timeout | no_look succ | '
+          'arrival s | waited at x=-2 / x=+2 | leaving at entry x=-2 / x=+2 (%) | back off |')
+    print('|---|---|---|---|---|---|---|---|---|---|---|---|')
+    m = lambda xs: (sum(xs) / len(xs)) if xs else None
+    for g, rows in groups.items():
+        su = [100 * r[0]['success'] for r in rows]
+        sd = st.stdev(su) if len(su) > 1 else 0.0
+        arr = m([r[0]['arrival_s'] for r in rows if r[0]['arrival_s'] is not None])
+        print(f"| {g} | {len(rows)} | {m(su):.1f} ± {sd:.1f} | {m([100 * r[0]['box'] for r in rows]):.1f} | "
+              f"{m([100 * r[0]['shelf'] for r in rows]):.1f} | "
+              f"{m([100 * (r[0]['oob_ceiling'] + r[0]['oob_floor'] + r[0]['oob_side']) for r in rows]):.1f} | "
+              f"{m([100 * r[0]['timeout'] for r in rows]):.1f} | "
+              f"{m([100 * r[1]['success'] for r in rows if r[1]]) or 0:.1f} | {f1(arr)} | "
+              f"{sum(r[2][-2.0]['n_wait'] for r in rows)} / {sum(r[2][2.0]['n_wait'] for r in rows)} | "
+              f"{pc(m([r[2][-2.0]['away'] for r in rows if r[2][-2.0]['away'] is not None]))} / "
+              f"{pc(m([r[2][2.0]['away'] for r in rows if r[2][2.0]['away'] is not None]))} | "
+              f"{sum(r[3][0] for r in rows)}/{sum(r[3][1] for r in rows)} |")
+
+
+HIT_WINDOW_DEC, MOVE_M = 10, 0.25        # 10 decisions = 0.97 s; |dx| over that window above 0.25 m: moving
+
+
+def boxhits(dirs, sets=('heldout', 'shared')):
+    """Box collisions (normal condition) of eval runs made with --vis-diag: which box (env record box_index), where
+    (cross-aisle or gap), whether that box was visible in the observations of the last 1 s (10 decisions) before the
+    collision, and the drone's motion over that second: advancing (x gained > 0.25 m), backing off (x lost > 0.25 m)
+    or waiting (otherwise)."""
+    import torch
+    from collections import Counter
+    tot = Counter()
+    print('| eval | set | seed | box | place at collision | t s | box visible in the last 1 s (decisions of 10) | '
+          'visible earlier in the episode | motion in the last 1 s (dx m) | speed at hit m/s |')
+    print('|---|---|---|---|---|---|---|---|---|---|')
+    for d in dirs:
+        dd = RUNS / d
+        tr = torch.load(dd / 'trajectories.pt', weights_only=False)['traj']
+        vis = torch.load(dd / 'visibility.pt', weights_only=False)['visible']
+        for r in json.loads((dd / 'episodes.json').read_text()):
+            if r['cond'] != 'normal' or r['set'] not in sets or r['outcome'] != 'box':
+                continue
+            e, b = r['env'], r['box_index']
+            T = int((tr[:, e, 6] > 0).sum())
+            lo = max(T - HIT_WINDOW_DEC, 0)
+            seen_last = int(vis[lo:T, e, b].sum())
+            seen_before = bool(vis[:lo, e, b].any())
+            x = tr[:T, e, 0]
+            x0 = float(x[lo - 1]) if lo > 0 else r['start'][0]
+            dx = float(x[-1]) - x0
+            motion = 'advancing' if dx > MOVE_M else 'backing off' if dx < -MOVE_M else 'waiting'
+            sp = float(((tr[T - 1, e, :2] - tr[T - 2, e, :2]).norm()) / (6 / 62)) if T > 1 else 0.0
+            fx, fy = r['final'][0], r['final'][1]
+            place = where(fx, fy)
+            print(f"| {d} | {r['set']} | {r['seed']} | {b} | {place} | {r['time_s']:.1f} | {seen_last}/{min(T, HIT_WINDOW_DEC)} | "
+                  f"{'yes' if seen_before else 'no'} | {motion} ({dx:+.2f}) | {sp:.2f} |")
+            tot['n'] += 1
+            tot[f'box {b}'] += 1
+            tot['in cross-aisle' if place.startswith('in cross') else 'outside cross-aisles'] += 1
+            tot[f'place {place.split(" m ")[-1] if " m " in place else place}'] += 1
+            tot['visible in last 1 s' if seen_last else 'NOT visible in last 1 s'] += 1
+            tot[f'motion {motion}'] += 1
+    print('\ntotals:', dict(sorted(tot.items())))
+
+
+def logstd(runs):
+    """Action standard deviation (exp of the clamped logstd, per action dimension) of the checkpoints saved every
+    100 iterations, and the mean over dimensions from the logged entropy (log.jsonl ent, every iteration)."""
+    import math
+    import torch
+    for name in runs:
+        run = inner(name)
+        cks = sorted(run.glob('policy_it*.pt'), key=lambda q: int(q.stem[len('policy_it'):]))
+        rows = []
+        for q in cks + [run / 'policy.pt']:
+            st = torch.load(q, map_location='cpu', weights_only=False)['state']
+            ls = st['logstd'].clamp(-3.0, 0.0)
+            it = int(q.stem[len('policy_it'):]) if q.stem != 'policy' else None
+            rows.append((it, ls.exp().tolist()))
+        log = [json.loads(line) for line in open(run / 'log.jsonl')]
+        n = len(rows[0][1])
+        print(f'\n{name}: action std per dimension (vx, vy, vz, yaw rate) at iterations')
+        print('| it | ' + ' | '.join(f'std a{i}' for i in range(n)) + ' | geometric mean std (from the logged entropy) |')
+        print('|---|' + '---|' * (n + 1))
+        for it, sd in rows:
+            k = (it - 1) if it is not None else len(log) - 1
+            ent = log[k]['ent']
+            mean_ls = (ent - n * 0.5 * math.log(2 * math.pi * math.e)) / n
+            print(f"| {it if it is not None else len(log)} | " + ' | '.join(f'{v:.3f}' for v in sd) +
+                  f' | {math.exp(mean_ls):.3f} |')
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('what', choices=['bench', 'curve', 'report', 'training', 'traj', 'ceiling', 'altcmp', 'altall', 'stress',
-                                     'slit', 'oobcurve'])
+                                     'slit', 'oobcurve', 'evaltable', 'boxhits', 'logstd'])
     p.add_argument('names', nargs='+')
     p.add_argument('--every', type=int, default=10)
     a = p.parse_args()
@@ -554,6 +709,12 @@ if __name__ == '__main__':
         slit(a.names)
     elif a.what == 'oobcurve':
         oobcurve(a.names)
+    elif a.what == 'evaltable':
+        evaltable(a.names)
+    elif a.what == 'boxhits':
+        boxhits(a.names)
+    elif a.what == 'logstd':
+        logstd(a.names)
     else:
         for name in a.names:
             curve(name, a.every)
