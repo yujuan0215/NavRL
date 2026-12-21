@@ -258,6 +258,8 @@ class RunnerContractTest(unittest.TestCase):
         self.assertEqual(outcome['uavs_at_base'], 4)
         self.assertTrue(outcome['uav_to_uav_collision'])
         self.assertIsNone(outcome['mission_success'])
+        local.reset.assert_called_with(seed=10000, map_prior=None)
+        allocator.reset.assert_called_with(seed=10000, map_prior=None)
         self.assertEqual(local.call_count, 4)
         for i, call in enumerate(allocator.call_args_list):
             view, observation = call.args
@@ -271,6 +273,34 @@ class RunnerContractTest(unittest.TestCase):
         torch.testing.assert_close(velocity[..., 0], torch.full((1, 4), cfg.limits.horizontal))
         torch.testing.assert_close(velocity[..., 2], torch.full((1, 4), cfg.limits.vertical))
         self.assertEqual(env.step.call_args.args[0]['agents', 'action'].shape, (1, 4, 4))
+
+    def test_return_and_reassign_with_map_prior(self):
+        cfg = apply_overrides(config('warehouse_multi'), ['information.map_prior=true'])
+        scenario = resolve(cfg)
+        positions = torch.tensor(scenario.bases)
+        positions[0, 0] += .5
+        ego = torch.zeros(1, 4, 13)
+        ego[0, :, :3] = positions
+        initial = TensorDict({'agents': {'observation': {'ego': ego}},
+                              'done': torch.tensor([[False]])}, (1,))
+        final = TensorDict({'done': torch.tensor([[True]]), 'truncated': torch.tensor([[False]])}, (1,))
+        env = SimpleNamespace(scenario=scenario, mission=None, safety=Safety(),
+                              previous_pose=positions, path_m=torch.zeros(4), batch_size=(1,), dt=1/62,
+                              device='cpu', step=Mock(side_effect=[{'next': initial}, {'next': final}]))
+        rtb = {'action': 'return_to_base'}
+        allocator = Mock(side_effect=[rtb, None, None, rtb, 'S01', None, None, None])
+        local = Mock(return_value=torch.zeros(3))
+        flight = Mock(return_value=torch.zeros(1, 4, 4))
+        args = SimpleNamespace(method='test:local', allocator='test:allocate', mode='smoke')
+        with patch('mission_runner._factory', side_effect=[local] * 4 + [allocator] * 4):
+            outcome = _episode(args, cfg, env, flight, None, {'seed': 10000}, initial)
+        self.assertEqual(outcome['steps'], 2)
+        local.reset.assert_called_with(seed=10000, map_prior=scenario.nominal_map)
+        allocator.reset.assert_called_with(seed=10000, map_prior=scenario.nominal_map)
+        self.assertEqual(local.call_count, 3)
+        goals = torch.stack([call.args[0]['goal'] for call in local.call_args_list])
+        torch.testing.assert_close(goals, torch.tensor([scenario.bases[0], scenario.bases[3],
+                                                        scenario.stations[0]]))
 
 
 class SensorAndContactTest(unittest.TestCase):

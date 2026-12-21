@@ -95,8 +95,9 @@ def _episode(args, config, env, flight_controller, policy, episode, td, *, axes=
     scenario = env.scenario
     controllers = [_factory(args.method, config.method) for _ in scenario.bases] if policy is None else []
     allocators = [_factory(args.allocator, config.method) for _ in scenario.bases] if args.allocator else []
+    map_prior = scenario.nominal_map if config.information.map_prior else None
     for controller in (*controllers, *allocators):
-        controller.reset(seed=episode['seed'], map_prior=None)
+        controller.reset(seed=episode['seed'], map_prior=map_prior)
 
     planner = GlobalPlanner(scenario.nominal_map)
     routes = [WaypointFollower(planner) for _ in scenario.bases]
@@ -118,9 +119,14 @@ def _episode(args, config, env, flight_controller, policy, episode, td, *, axes=
             elif allocators:
                 selection = allocators[i](MissionView(i + 1, base, stations),
                                           {key: value.clone() for key, value in obs.items()})
-                if selection is not None and selection not in station_positions:
+                if isinstance(selection, dict):
+                    if selection != {'action': 'return_to_base'}:
+                        raise ValueError(f'allocator returned an unknown command {selection!r}')
+                    destination = base
+                elif selection is not None and selection not in station_positions:
                     raise ValueError(f'allocator returned an unknown station ID {selection!r}')
-                destination = station_positions.get(selection)
+                else:
+                    destination = station_positions.get(selection)
             else:
                 destination = stations[0].position if len(stations) == len(scenario.bases) == 1 else None
             if destination is None:
