@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 mkdir -p "$STAGE"; exec 9>"$STAGE/queue.lock"; flock -n 9 || exit 1
 echo "$(date -Is) TRAIN"
 bash research/tsaiying_nav/${TRAIN_SH:-train_s0.sh} "$STAGE/train" "$INIT" "$@" > "$STAGE/train.log" 2>&1 || { echo "$(date -Is) TRAIN FAILED"; exit 1; }
-dev='evaluation.seeds=[20000,20001,20002,20003,20004,20005,20006,20007,20008,20009,20010,20011,20012,20013,20014,20015,20016,20017,20018,20019,20020,20021,20022,20023]'
+dev=${DEV_SEEDS:-'evaluation.seeds=[20000,20001,20002,20003,20004,20005,20006,20007,20008,20009,20010,20011,20012,20013,20014,20015,20016,20017,20018,20019,20020,20021,20022,20023]'}
 best=""; bestn=-1
 for ck in "$STAGE"/train/run/policy_*k.pt "$STAGE"/train/run/policy.pt; do
   name=dev_$(basename "$ck" .pt)
