@@ -32,3 +32,30 @@ The nav policy is a local controller behind the shared method interface; it does
 * Open issues: the policy was trained on a single start→goal and S0; long routes need waypoints from the planner (A* waypoints are what the runner provides); the checkpoint also outputs a heading target that the shared XYZ interface cannot carry (proposed shared change: optional per-UAV yaw command, see README).
 * Not verified: behavior with the real station allocator and canonical service durations (neither is available to me), and with the world-model side's code (I have not read it).
 Commands: see `research/tsaiying_nav/README.md` (`run_shared.sh`, `queue_*.sh`).
+
+## yujuan's S1 policies on S0, and our yaw / S1 runs (2026-12-21)
+
+All on the shared runner, seeds 10000-10011, S0 = `open_single` + 5 scripted cubes. Nothing in `feat/shared-benchmark` or in
+yujuan's files was changed.
+
+| policy | free altitude | altitude held at 1.2 m |
+|---|---|---|
+| yujuan h044 (7.19.1) seed0 | 0/12 (mean z 1.48 m) | 0/12 |
+| yujuan h044 (7.19.1) seed1 | 12/12 (mean z 1.81 m) | 0/12 (5 cube hits, 7 timeouts) |
+| yujuan h044 (7.19.1) seed2 | 10/12 (mean z 1.82 m) | 1/12 (5 cube hits, 6 timeouts) |
+| tsaiying PPO, yaw held (fixed 1.2 m by design) | - | 10/12 |
+
+* Free-altitude successes are flown above the cubes (top at 1.42 m): not evidence of lateral avoidance.
+* The 1.2 m hold is applied by the launcher: every tick vz = clamp(1.5 (1.2 - z), +-0.45). The policy was not trained for it and was
+  trained on warehouse_single, so this is a distribution shift, not a verdict on her method. A fair comparison needs her policy
+  retrained at fixed height (or h240 pillars in S0) and ours retrained in the same scene.
+* Launcher: `research/tsaiying_nav/run_rq1_s0.sh` / `run_rq1_s0.py` (runs her unmodified `run_s1_shared.py` source with three
+  in-memory patches: scenario open_single + 5 cubes, empty-shelf clearance guard, optional `HOLD_Z`). Needs her isaac_train files.
+* Not tested: her h100 / h240 checkpoints (they need her taller-box environment).
+
+### Heading (yaw) experiments, our PPO
+Spec aligned to yujuan's `rq1_yaw` (a2 = rate 0.8 rad/s integrated per tick, target within +-0.3 rad of measured yaw, unlock at
+6.25-12.5 % of training, decision every 6 ticks). Launcher `run_yaw.py` passes the target to Lee (research-side; the shared
+interface has no yaw). S0: from the 10/12 checkpoint dev 8/12, test 10/12; from the junction checkpoint 0/12.
+S1 (warehouse_single), 0.8M decision steps from the 10/12 checkpoint: test 3/12 (best dev 4/12), training success ~6 %: not learned.
+Our policy on S1 without S1 training: 0/12 (yaw held), 2/12 (yaw A).

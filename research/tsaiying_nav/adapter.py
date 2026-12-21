@@ -20,7 +20,7 @@ from pathlib import Path
 
 import torch
 
-from .policy_io import ACTION_DIM, STATE_DIM, decode, goal_direction, pack
+from .policy_io import ACTION_DIM, STATE_DIM, YAW_TARGET_SCALE, decode, goal_direction, pack, yaw_of
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -31,10 +31,13 @@ DEFAULTS = dict(
     direction_mode='assigned',  # 'assigned': goal frame fixed per goal (training); 'current': recomputed per call
     altitude_target=1.2,      # m, training altitude hold
     vertical_limit=0.45,      # m/s, canonical vertical envelope
-    yaw_mode='hold',          # only 'hold' is possible through the shared XYZ interface
+    decision_ticks=1,         # act every N calls and hold the command in between (altitude hold and yaw integration still run every call)
+    yaw_rate_max=0.8, yaw_lead_max=0.3, yaw_dt=1. / 62.,   # yaw_mode='rate' (yujuan's rq1_yaw contract)
+    yaw_mode='hold',          # 'hold': shared XYZ interface (yaw dropped). 'command': publish TARGET_YAW for run_yaw.py (research-side launcher)
     goal_change_tolerance=1e-3,  # m, a goal moved by more than this is a new goal
 )
 _POLICIES = {}
+TARGET_YAW = [0.]   # world heading target (rad) of the latest call; read by run_yaw.py when yaw_mode == 'command' (single UAV)
 
 
 def _bind_utils():
@@ -97,8 +100,8 @@ class TsaiyingNavController:
         checkpoint = self.config['checkpoint'] or os.environ.get('TSAIYING_NAV_CHECKPOINT')
         if not checkpoint:
             raise ValueError('set method.checkpoint or TSAIYING_NAV_CHECKPOINT')
-        if self.config['yaw_mode'] != 'hold':
-            raise ValueError('the shared interface has no yaw command; only yaw_mode=hold is supported')
+        if self.config['yaw_mode'] not in ('hold', 'command', 'rate'):
+            raise ValueError('yaw_mode must be hold, command or rate')
         if self.config['direction_mode'] not in ('assigned', 'current'):
             raise ValueError('direction_mode must be assigned or current')
         device = self.config['device'] or ('cuda' if torch.cuda.is_available() else 'cpu')
@@ -112,6 +115,9 @@ class TsaiyingNavController:
         self.goal = None
         self.direction = None
         self.hidden = None
+        self.target_yaw = 0.
+        self.tick = 0
+        self.cached = None
         self.log = dict(seed=seed, goal_updates=0, steps=0, yaw_target_requested_abs_sum=0.)
 
     def _update_goal(self, ego, goal):
@@ -124,11 +130,22 @@ class TsaiyingNavController:
 
     @torch.no_grad()
     def __call__(self, observation):
-        from torchrl.envs.utils import ExplorationType, set_exploration_type
-
         obs = {key: value.to(self.device) for key, value in observation.items()}
         ego, goal = obs['ego'].float(), obs['goal'].float()
         self._update_goal(ego, goal)
+        if self.cached is None or self.tick % int(self.config['decision_ticks']) == 0:
+            self.cached = self._decide(obs)
+        self.tick += 1
+        out = decode(self.cached, self.direction, ego[2],
+                     float(self.config['altitude_target']), float(self.config['vertical_limit']))
+        self.log['steps'] += 1
+        self.log['yaw_target_requested_abs_sum'] += abs(out.yaw_target)
+        self.last_yaw_target = out.yaw_target
+        self._apply_yaw(out, ego)
+        return out.velocity
+
+    def _decide(self, obs):
+        from torchrl.envs.utils import ExplorationType, set_exploration_type
         td = pack(obs, self.sensor, self.direction, self.config['yaw_frame'])
         with set_exploration_type(ExplorationType.MEAN):
             self.policy.feature_extractor(td)
@@ -140,12 +157,20 @@ class TsaiyingNavController:
                 self.hidden = memory[0](feature, self.hidden)
                 td['_feature'] = feature + memory[1](self.hidden)
             self.policy.actor(td)
-        out = decode(td['agents', 'action_normalized'], self.direction, ego[2],
-                     float(self.config['altitude_target']), float(self.config['vertical_limit']))
-        self.log['steps'] += 1
-        self.log['yaw_target_requested_abs_sum'] += abs(out.yaw_target)
-        self.last_yaw_target = out.yaw_target
-        return out.velocity
+        return td['agents', 'action_normalized']
+
+    def _apply_yaw(self, out, ego):
+        if self.config['yaw_mode'] == 'command':
+            TARGET_YAW[0] = out.yaw_target
+        elif self.config['yaw_mode'] == 'rate':   # a2 in [-1, 1] is a yaw rate; integrate per tick, keep within lead of the measured yaw
+            import math
+            now = yaw_of(ego[3:7])
+            target = self.target_yaw + (out.yaw_target / YAW_TARGET_SCALE) * float(self.config['yaw_rate_max']) * float(self.config['yaw_dt'])
+            lead = float(self.config['yaw_lead_max'])
+            delta = math.atan2(math.sin(target - now), math.cos(target - now))
+            target = now + max(-lead, min(lead, delta))
+            self.target_yaw = math.atan2(math.sin(target), math.cos(target))
+            TARGET_YAW[0] = self.target_yaw
 
 
 def create(config):

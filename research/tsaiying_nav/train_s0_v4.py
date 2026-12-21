@@ -30,7 +30,11 @@ parser.add_argument('--frames', type=int, default=1_000_000)
 parser.add_argument('--envs', type=int, default=64)
 parser.add_argument('--seed', type=int, default=1)
 parser.add_argument('--snapshot-every', type=int, default=100_000, help='frames between numbered copies')
-parser.add_argument('--yaw', choices=('lock', 'free'), default='lock')
+parser.add_argument('--yaw', choices=('lock', 'free', 'rate'), default='lock',
+                    help="lock: heading target 0; free: policy a2 -> absolute heading a2*pi/2; rate: yujuan's rq1_yaw (a2 -> rate 0.8 rad/s integrated each tick, target clamped to measured yaw +-0.3 rad)")
+parser.add_argument('--head-unlock-frac', default='0.0625,0.125', help='rate mode: heading locked until this fraction of the total iterations, free at the second (yujuan: 100 and 200 of 1600)')
+parser.add_argument('--layout', choices=('open', 'shelves'), default='open', help='shelves = S1 warehouse_single (shelf terrain + the same five scripted cubes)')
+parser.add_argument('--decision-ticks', type=int, default=1, help='the policy acts every N physics ticks; the command is held, Lee / altitude hold / yaw integration run every tick (yujuan: 6)')
 parser.add_argument('--active', default='0,1,2,3,4', help='scripted UAV indices that fly; the others are parked at y=100')
 parser.add_argument('--lr', type=float, default=None, help='override feature-extractor/actor/critic learning rate')
 parser.add_argument('--entropy', type=float, default=None, help='override the entropy loss coefficient')
@@ -71,7 +75,7 @@ def main():
 
     utils = bind('utils', ROOT / 'isaac-training/training/scripts/utils.py')
     with initialize_config_dir(config_dir=str(ROOT / 'benchmark/config'), version_base=None):
-        benchmark = compose(config_name='benchmark', overrides=['scenario=open_single',
+        benchmark = compose(config_name='benchmark', overrides=['scenario=' + ('open_single' if args.layout == 'open' else 'warehouse_single'),
                                                                 'scenario.num_scripted_obstacles=5'])
     limits, timing = benchmark.limits, benchmark.simulation
     active = {int(k) for k in args.active.split(',')}
@@ -91,10 +95,10 @@ def main():
         _motion_ready = False
 
         def _scene_layout(self):
-            return 'open'
+            return args.layout
 
         def _terrain_shelves(self):
-            return ()
+            return () if args.layout == 'open' else super()._terrain_shelves()
 
         def _scripted_count(self):
             return 5
@@ -119,6 +123,8 @@ def main():
             self.env_center = self.m_center.expand(N, K, 3).clone()
             self.env_amp = self.m_amp.expand(N, K, 3).clone()
             self.env_pos = torch.zeros(N, K, 3, device=dev)
+            self.target_yaw = torch.zeros(N, device=dev)
+            self.w_scale = 0. if args.yaw == 'rate' else 1.
             self.env_vel = torch.zeros(N, K, 3, device=dev)
             self.env_prev = torch.zeros(N, K, 3, device=dev)
             self._motion_ready = True
@@ -183,6 +189,7 @@ def main():
             self.prev_distance[env_ids] = (self.target_pos[env_ids, 0] - pos[:, 0]).norm(dim=-1, keepdim=True)
             self.navigation_command[env_ids] = 0.
             self.previous_navigation_command[env_ids] = 0.
+            self.target_yaw[env_ids] = 0.
 
         def _compute_state_and_obs(self):
             self._ensure_motion()
@@ -302,7 +309,18 @@ def main():
             xy = action[..., :2]
             xy = xy * (limits.horizontal / xy.norm(dim=-1, keepdim=True).clamp_min(1e-8)).clamp_max(1.)
             vertical = vertical.clamp(-limits.vertical, limits.vertical)
-            td[self.action_key] = torch.cat((xy, vertical, action[..., 2:]), dim=-1)
+            heading = action[..., 2:]
+            if args.yaw == 'rate':
+                q = env.root_state[:, 0, 3:7]
+                now = torch.atan2(2 * (q[:, 0] * q[:, 3] + q[:, 1] * q[:, 2]), 1 - 2 * (q[:, 2] ** 2 + q[:, 3] ** 2))
+                rate = (action[..., 2].reshape(-1) / .5) * 0.8 * env.w_scale           # rad/s, |a2| <= 1
+                target = env.target_yaw + rate * env.dt
+                delta = target - now
+                delta = torch.atan2(delta.sin(), delta.cos()).clamp(-0.3, 0.3)       # target stays within 0.3 rad of the airframe
+                target = now + delta
+                env.target_yaw = torch.atan2(target.sin(), target.cos())
+                heading = (env.target_yaw / math.pi).reshape_as(action[..., 2:])      # VelController multiplies by pi
+            td[self.action_key] = torch.cat((xy, vertical, heading), dim=-1)
             return super()._inv_call(td)
 
     class ViewpointPPO(PPO):
@@ -327,7 +345,7 @@ def main():
     cfg.benchmark = benchmark
     cfg.headless = True
     cfg.warehouse_training = True
-    cfg.env.scene = 'open'
+    cfg.env.scene = args.layout
     cfg.env.num_obstacles = 0
     cfg.sim.dt = 1 / timing.frequency
     cfg.env.num_envs = args.envs
@@ -347,7 +365,33 @@ def main():
     cfg.viewer.lookat = [0., 0., 0.]
     cfg.viewer.resolution = [960, 720]
     env = OpenS0(cfg)
-    wrapped = TransformedEnv(env, Compose(PlanarController(
+    class SkipEnv(TransformedEnv):
+        """Hold the policy action for args.decision_ticks physics ticks (rewards summed, finished envs frozen)."""
+
+        def _step(self, tensordict):
+            n = args.decision_ticks
+            if n == 1:
+                return super()._step(tensordict)
+            out, total, alive = None, None, None
+            for k in range(n):
+                nxt = super()._step(tensordict.clone())
+                reward = nxt.get(('agents', 'reward'))
+                done = nxt.get('done').reshape(-1)
+                if out is None:
+                    out, total, alive = nxt.clone(), reward.clone(), torch.ones_like(done)
+                else:
+                    live = alive.reshape(-1, *([1] * (reward.dim() - 1)))
+                    total = total + torch.where(live, reward, torch.zeros_like(reward))
+                    for key in nxt.keys(True, True):
+                        a, b = out.get(key), nxt.get(key)
+                        out.set(key, torch.where(alive.reshape(-1, *([1] * (a.dim() - 1))), b, a))
+                alive = alive & ~done
+                if not bool(alive.any()):
+                    break
+            out.set(('agents', 'reward'), total)
+            return out
+
+    wrapped = SkipEnv(env, Compose(PlanarController(
         LeePositionController(9.81, env.drone.params).to(cfg.device), yaw_control=True)))
     wrapped.set_seed(args.seed)
     policy = ViewpointPPO(cfg.algo, wrapped.observation_spec, wrapped.action_spec, cfg.device)
@@ -361,7 +405,11 @@ def main():
                                   exploration_type=ExplorationType.RANDOM)
     next_snapshot = args.snapshot_every
     history = []
+    total_iterations = math.ceil(args.frames / (args.envs * 64))
+    unlock = [f * total_iterations for f in (float(v) for v in args.head_unlock_frac.split(','))]
     for i, batch in enumerate(collector):
+        if args.yaw == 'rate':
+            env.w_scale = float(min(1., max(0., (i + 1 - unlock[0]) / max(1, unlock[1] - unlock[0]))))
         if args.lr is not None and args.lr_final != 1.0:
             lr = args.lr * (1. - (1. - args.lr_final) * min(1., collector._frames / args.frames))
             for optimizer in (policy.feature_extractor_optim, policy.actor_optim, policy.critic_optim):

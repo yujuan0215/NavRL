@@ -11,13 +11,13 @@ best=""; bestn=-1
 for ck in "$RUN"/policy_*k.pt "$RUN"/policy.pt; do
   name=dev_$(basename "$ck" .pt)
   echo "$(date -Is) DEV $name"
-  bash research/tsaiying_nav/run_native.sh "$OUT/$name" "$ck" eval --scenario open_single --override scenario.num_scripted_obstacles=5 --override "$dev" > "$OUT/$name.log" 2>&1
+  bash research/tsaiying_nav/${RUN_SH:-run_native.sh} "$OUT/$name" "$ck" eval ${EVAL_ARGS:---scenario open_single --override scenario.num_scripted_obstacles=5} --override "$dev" > "$OUT/$name.log" 2>&1
   r=$(score "$OUT/$name/run/episodes.json" 2>/dev/null) || { echo "FAILED $name"; continue; }
   echo "$(date -Is) DEV_RESULT $name $r"; n=${r%% *}
   if (( n > bestn )); then bestn=$n; best=$ck; fi
 done
 echo "$(date -Is) BEST $best dev=$bestn"
-bash research/tsaiying_nav/run_native.sh "$OUT/test12" "$best" eval --scenario open_single --override scenario.num_scripted_obstacles=5 \
+bash research/tsaiying_nav/${RUN_SH:-run_native.sh} "$OUT/test12" "$best" eval ${EVAL_ARGS:---scenario open_single --override scenario.num_scripted_obstacles=5} \
   --override 'evaluation.seeds=[10000,10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011]' > "$OUT/test12.log" 2>&1
 echo "$(date -Is) TEST12 $(score "$OUT/test12/run/episodes.json")"
 echo "$(date -Is) FINISHED"
