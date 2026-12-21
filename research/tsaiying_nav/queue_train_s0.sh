@@ -13,13 +13,13 @@ best=""; bestn=-1
 for ck in "$STAGE"/train/run/policy_*k.pt "$STAGE"/train/run/policy.pt; do
   name=dev_$(basename "$ck" .pt)
   echo "$(date -Is) DEV $name"
-  bash research/tsaiying_nav/run_shared.sh "$STAGE/$name" "$ck" eval --scenario open_single --override scenario.num_scripted_obstacles=5 --override "$dev" > "$STAGE/$name.log" 2>&1 || { echo "FAILED $name"; continue; }
+  bash research/tsaiying_nav/${RUN_SH:-run_shared.sh} "$STAGE/$name" "$ck" eval --scenario open_single --override scenario.num_scripted_obstacles=5 --override "$dev" > "$STAGE/$name.log" 2>&1 || { echo "FAILED $name"; continue; }
   n=$(python3 -c "import json;print(sum(e['mission_success'] for e in json.load(open('$STAGE/$name/run/episodes.json'))))")
   echo "$(date -Is) DEV_RESULT $name $n/24"
   if (( n > bestn )); then bestn=$n; best=$ck; fi
 done
 echo "$(date -Is) BEST $best dev=$bestn/24"
-bash research/tsaiying_nav/run_shared.sh "$STAGE/test12" "$best" eval --scenario open_single --override scenario.num_scripted_obstacles=5 \
+bash research/tsaiying_nav/${RUN_SH:-run_shared.sh} "$STAGE/test12" "$best" eval --scenario open_single --override scenario.num_scripted_obstacles=5 \
   --override 'evaluation.seeds=[10000,10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011]' > "$STAGE/test12.log" 2>&1
 python3 -c "import json;E=json.load(open('$STAGE/test12/run/episodes.json'));print('TEST12',sum(e['mission_success'] for e in E),'/',len(E))"
 echo "$(date -Is) FINISHED"

@@ -14,7 +14,14 @@ Checkpoints are NOT in git. They are on the 5060 host under `~/tsaiying-nav-inte
 | per-env UAV timing only | 9 / 12 | not run | not run |
 | reward rescale + timeout penalty + per-env timing (v2) | worse (dev 6–7 / 12) | not run | not run |
 Failures are almost all collisions with scripted UAVs (fast crossing UAV at ~2.5 m/s; central UAV nearly stationary at its turning point on the route).
-In progress: hard-case training (`train_s0_v4.py`: conflict crossings and a parked central UAV). Not finished at the time of writing.
+| hard-case training (`train_s0_v4.py`: conflict crossings + parked central UAV) | 9 / 12 (dev 9 / 12) | not run | not run |
+| + GRU memory control (`train_s0_v5_gru.py`, same init/reward/hard cases) | 10 / 12 (dev best 7 / 12) | not run | not run |
+Every variant lands at 9–10 / 12 on 12 seeds; one seed is 8 points, so these are not distinguishable. Next step is a larger held-out evaluation, not more variants.
+
+## Reward / training variants tried (all NavRL PPO, 3-d action; details in the scripts)
+* Junction task (slides 12/14): basic `shared2d`, `+TTC` (best, mean 85.4% over 3 seeds x 48 cases), `terminal x2`, timing curriculum (38 -> 40 / 48), intrinsic reward trial.
+* S0 (this branch): `shared2d_ttc` reward (time cost, collision, TTC term), warm start from the junction curriculum model; lr 5e-4 collapses to parking; lr 1e-4 + 3-stage curriculum -> 10 / 12.
+* v2 (62 Hz rescale /6, gamma 0.9983, timeout -10, per-env timing, 256 envs, 4M frames): worse (dev 6-7 / 12). Per-env timing alone: 9 / 12. Hard cases: 9 / 12. GRU memory: 10 / 12.
 Caveats: S2/S3 numbers use `simple_allocator.py` (a placeholder, not a coordination method); dev seeds 20000–20011/20023 were used to pick checkpoints, 10000–10011 only once per candidate.
 
 ## Plugging into the world-model / coordination side
