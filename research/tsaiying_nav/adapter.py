@@ -72,7 +72,15 @@ def load_policy(checkpoint, device):
     obs_spec = CompositeSpec(agents=CompositeSpec(observation=features)).expand(1)
     action_spec = CompositeSpec(agents=CompositeSpec(action=continuous(ACTION_DIM))).expand(1)
     policy = PPO(cfg.algo, obs_spec, action_spec, device)
-    policy.load_state_dict(torch.load(checkpoint, map_location=device, weights_only=True), strict=True)
+    state = torch.load(checkpoint, map_location=device, weights_only=True)
+    memory = {k: state.pop(k) for k in [k for k in state if k.startswith(('gru.', 'mem_proj.'))]}
+    policy.load_state_dict(state, strict=True)
+    if memory:   # optional residual GRU memory (train_s0_v5_gru.py): out = feature + mem_proj(GRU(feature, h))
+        width = memory['gru.weight_hh'].shape[1]
+        gru, proj = torch.nn.GRUCell(width, width).to(device), torch.nn.Linear(width, width).to(device)
+        gru.load_state_dict({k[4:]: v for k, v in memory.items() if k.startswith('gru.')})
+        proj.load_state_dict({k[9:]: v for k, v in memory.items() if k.startswith('mem_proj.')})
+        policy.memory = (gru, proj)
     # PPO overrides train(batch), so nn.Module.eval() is unusable; the network has no dropout or batch norm.
     _POLICIES[key] = policy
     return policy
@@ -103,6 +111,7 @@ class TsaiyingNavController:
         # map_prior is deliberately ignored: the local policy uses its assigned goal and the sensor packet only.
         self.goal = None
         self.direction = None
+        self.hidden = None
         self.log = dict(seed=seed, goal_updates=0, steps=0, yaw_target_requested_abs_sum=0.)
 
     def _update_goal(self, ego, goal):
@@ -123,6 +132,13 @@ class TsaiyingNavController:
         td = pack(obs, self.sensor, self.direction, self.config['yaw_frame'])
         with set_exploration_type(ExplorationType.MEAN):
             self.policy.feature_extractor(td)
+            memory = getattr(self.policy, 'memory', None)
+            if memory is not None:
+                feature = td['_feature']
+                if self.hidden is None:
+                    self.hidden = torch.zeros_like(feature)
+                self.hidden = memory[0](feature, self.hidden)
+                td['_feature'] = feature + memory[1](self.hidden)
             self.policy.actor(td)
         out = decode(td['agents', 'action_normalized'], self.direction, ego[2],
                      float(self.config['altitude_target']), float(self.config['vertical_limit']))
