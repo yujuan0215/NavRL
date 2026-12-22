@@ -14,10 +14,12 @@ the December 22 GRU checkpoint metadata (`layout_conditioning: false`).
 
 ## Shared prediction evaluation
 
-Use one held-out dataset with the same raw observations, prediction origins,
-peer correspondences, future positions and label masks for both models. Keep
-the models' own availability masks. Export aligned prediction arrays in the
-format documented by `prediction_metrics.py`, then run:
+Record a common held-out set of benchmark episodes using a fixed behavior
+policy, or reuse an existing held-out dataset if it contains the same required
+observations and labels. Score both checkpoints on the same raw observations,
+prediction origins, peer correspondences, future positions and label masks.
+Keep the models' own availability masks. Export aligned prediction arrays in
+the format documented by `prediction_metrics.py`, then run:
 
 ```bash
 python -m research.final_evaluation.prediction_metrics /path/to/paired_predictions.npz \
@@ -33,7 +35,9 @@ that cohort. Prediction availability is separate from simulator label validity.
 
 All three delivered GRU checkpoints load strictly and run inference with the
 Task 3 adapter. Tsaiying's navigation adapter passes its CPU contract tests
-with generated test weights. Real Transformer prediction and mission
-evaluation still require the matching Task 4 implementation, paired held-out
-dataset, and the selected trained Tsaiying checkpoint. Use the actual trained
-weights and supplied test protocol before reporting comparative results.
+with generated test weights. Real Transformer inference requires its matching
+Task 4 implementation. Mission evaluation requires the selected trained
+Tsaiying checkpoint and the shared allocator integration. The shared benchmark
+can generate the held-out prediction-scoring data and matched mission cases.
+Use the actual trained weights and supplied test protocol before reporting
+comparative results.
