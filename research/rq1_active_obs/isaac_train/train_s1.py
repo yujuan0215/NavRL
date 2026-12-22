@@ -53,7 +53,7 @@ def sha256(path):
 def parse():
     p = argparse.ArgumentParser()
     p.add_argument('mode', choices=['smoke', 'bench', 'train', 'check'])
-    p.add_argument('--action', choices=['rq1_yaw', 'shared', 'planar_yaw'], default='rq1_yaw')
+    p.add_argument('--action', choices=['rq1_yaw', 'shared', 'planar_yaw', 'planar_yaw_g4'], default='rq1_yaw')
     p.add_argument('--obsheight', choices=['h044', 'h100', 'h240'], default='h044')
     p.add_argument('--speed', choices=['k075', 'k100', 'k125', 'k150', 'k200', 'krand'], default='k100',
                    help='box speed variant (rq1_speed): frequency multipliers x k')
@@ -210,7 +210,7 @@ class VecEnv:
 
 def cond_name(args):
     train = getattr(args, 'train', 'base')
-    head = {'rq1_yaw': 'yaw', 'planar_yaw': 'pyaw'}.get(args.action, 'fix')
+    head = {'rq1_yaw': 'yaw', 'planar_yaw': 'pyaw', 'planar_yaw_g4': 'pyawg4'}.get(args.action, 'fix')
     layout = getattr(args, 'layout', None) or 'canon'
     return (f"s1_{head}_{args.obsheight}" + ('' if train == 'base' else f'_{train}')
             + ('_safe' if getattr(args, 'safety', 'none') == 'full' else '')
@@ -243,7 +243,7 @@ def checkpoint_cfg(env, args):
                 yaw_rate_max=d['yaw_rate_max'], yaw_lead_max=d['yaw_lead_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
                 train=d['train_variant'], random_start=d['random_start'], safety=getattr(args, 'safety', 'none'), speed=d['speed'], speed_k=d['speed_k'],
                 speed_random=d['speed_random'], ppo=getattr(args, 'ppo', 'const'),
-                head_unlock=list(HEAD_UNLOCK) if args.action in ('rq1_yaw', 'planar_yaw') else None,
+                head_unlock=list(HEAD_UNLOCK) if env.yaw_variant else None,
                 altitude_lock=d['altitude_lock'], layout=d['layout'], mirror_prob=d['mirror_prob'])
 
 

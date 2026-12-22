@@ -6,7 +6,7 @@ observation = s1_obs.pack_observation(packet) with the final goal S01, determini
 decisions. rq1_yaw checkpoints: every tick target_yaw += a3 * yaw_rate_max * dt, then clamped to the measured
 yaw +- yaw_lead_max; the runner launcher (run_s1_shared.py) passes TARGET_YAW to the Lee controller. Fixed-head
 checkpoints return only the velocity (the shared interface; Lee holds the current yaw).
-planar_yaw checkpoints (7.21; cfg action planar_yaw, act_dim 3): the action is expanded with s1_action.expand_planar
+planar_yaw / planar_yaw_g4 checkpoints (7.21; act_dim 3; lock z / gain / vmax from the checkpoint cfg): the action is expanded with s1_action.expand_planar
 to [vx, vy, 0, yaw rate] and handled as rq1_yaw; every tick (not only on decision ticks) the vz component is
 s1_action.altitude_lock_vz(measured z), as in RQ1S1Env.
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 import torch
 
 from s1_obs import DECISION_TICKS, pack_observation, wrap, yaw_of
-from s1_action import expand_planar, altitude_lock_vz
+from s1_action import PLANAR, expand_planar, altitude_lock_vz
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_GOAL = (6.5, 0.0, 1.2)
@@ -47,7 +47,7 @@ class S1Controller:
         self.vmax, self.vzmax = float(config['vmax']), float(config['vzmax'])
         self.wmax = float(cfg.get('yaw_rate_max') or 0.0)
         self.lead = cfg.get('yaw_lead_max')
-        self.planar = cfg.get('action') == 'planar_yaw'
+        self.planar = cfg.get('action') in PLANAR
         lk = cfg.get('altitude_lock') if self.planar else None
         self.lock = None if lk is None else {k: float(lk[k]) for k in ('z', 'gain', 'vmax')}
         assert (self.lock is not None) == self.planar and (not self.planar or self.act_dim == 3)

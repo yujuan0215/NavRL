@@ -84,6 +84,11 @@ def summarize(rows):
                    detour_frac=sum(r['detour'] for r in rows) / n,
                    backoff_gt1m_frac=sum(r['backoff_pre_m2_m'] > 1.0 for r in rows) / n,
                    backoff_mean_m=mean([r['backoff_pre_m2_m'] for r in rows]))
+    if rows and 'altitude_violation' in rows[0]:   # planar models: official success excludes altitude violations
+        ok = [r for r in succ if not r['altitude_violation']]
+        out.update(success_raw=out['success'], success_official=len(ok) / n,
+                   altitude_violations=sum(r['altitude_violation'] for r in rows),
+                   altitude_violation_successes=len(succ) - len(ok))
     looks = [j for r in rows for j in r.get('junctions', [])]
     if looks:
         big = [j for j in looks if abs(j['peak_yaw']) >= LOOK_RAD]
@@ -162,6 +167,9 @@ def main():
         pol.load_state_dict(ckpt['state'], strict=True)
         pol.eval()
         policy_std = pol.logstd.detach().clamp(-3.0, 0.0).exp().tolist()
+        if env.planar:                      # the lock (z, gain, vmax) comes from the checkpoint cfg
+            assert env.alt_lock == cc['altitude_lock'], (env.alt_lock, cc['altitude_lock'])
+            env.alt_lock = dict(cc['altitude_lock'])
         env.enable_lock_diag()
         N = env.num_envs
         hook = None
@@ -232,6 +240,14 @@ def main():
                 sel = [r for r in rows if r['set'] == s and r['cond'] == c]
                 if sel:
                     summary[f'{s}/{c}'] = summarize(sel)
+        if env.dz_log:                      # |z - lock z| over every tick of every episode
+            dz = torch.stack(env.dz_log).cpu()
+            for key in [k for k in summary if '/' in k]:
+                s, c = key.split('/')
+                v = dz[:, [i for i in range(N) if sets[i] == s and conds[i] == c]]
+                v = v[~v.isnan()].double()
+                summary[key]['altitude_dev'] = dict(ticks=len(v), max=float(v.max()), p99=float(v.quantile(0.99)),
+                                                    p50=float(v.quantile(0.5)), frac_gt_0p10=float((v > 0.10).double().mean()))
         summary['shelves'] = shelves
         summary['policy_std'] = policy_std
         summary['layout'] = dict(layout=args.layout, box_center_env0=(env.box_center_env[0] if env.box_center_env is not None

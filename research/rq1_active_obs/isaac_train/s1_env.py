@@ -52,7 +52,7 @@ from s1_obs import (DECISION_TICKS, SLOTS, CRUISE_Z, EVAL_SEED_SETS, TRAIN_SEED_
                     box_hits, visible_surfaces_batched, pack_observation, segment_enters_sphere,
                     motion_state_batched)
 from s1_ttc import box_visibility, ttc_penalty
-from s1_action import lock_params, expand_planar, altitude_lock_vz
+from s1_action import PLANAR, lock_params, expand_planar, altitude_lock_vz, altitude_violation
 from warehouse_env import WarehouseEnv
 import reference_env
 
@@ -127,8 +127,8 @@ class RQ1S1Env(WarehouseEnv):
         """seeds: fixed list, one per env (evaluation, reset_on_done False; the torchrl env metaclass swallows an `auto_reset` keyword); seed_base: training seed stream."""
         self.bench_config, self.mission_scenario = config, scenario
         self._geometry = box_geometry(config)
-        self.planar = config.rq1_action.name == 'planar_yaw'
-        self.yaw_variant = config.rq1_action.name in ('rq1_yaw', 'planar_yaw')
+        self.planar = config.rq1_action.name in PLANAR
+        self.yaw_variant = config.rq1_action.name == 'rq1_yaw' or self.planar
         self.act_dim = int(config.rq1_action.act_dim)
         self.yaw_index = (2 if self.planar else 3) if self.yaw_variant else None   # yaw-rate column of the action
         self.alt_lock = lock_params(config.rq1_action) if self.planar else None
@@ -137,6 +137,7 @@ class RQ1S1Env(WarehouseEnv):
         self.layout = str(lay.name) if lay is not None else 'canon'
         self.mirror_prob = float(lay.mirror_prob) if lay is not None else 0.0
         assert self.layout != 'mix' or seeds is None, 'rq1_layout mix is training only'
+        self.dz_log = None          # list -> per-tick |z - lock z| (NaN once the episode is over), with lock_diag
         self.lock_diag = False      # enable_lock_diag(): evaluation-only anti-cheat diagnostics
         self.wmax = float(config.rq1_action.yaw_rate_max) if self.yaw_variant else 0.0
         lead = config.rq1_action.get('yaw_lead_max') if self.yaw_variant else None
@@ -321,6 +322,8 @@ class RQ1S1Env(WarehouseEnv):
         for k in self.LOCK_KEYS:
             self.acc[k] = z()
         self.lock_diag = True
+        if self.alt_lock is not None:
+            self.dz_log = []
         self._lock_diag_reset(torch.arange(self.num_envs, device=self.device))
 
     def _lock_diag_reset(self, ids):
@@ -334,6 +337,8 @@ class RQ1S1Env(WarehouseEnv):
         acc, pad = self.acc, self.box_dims[:, :2] / 2 + self.pad             # 0.42 m for the 0.44 m footprint
         acc['zmin'] = torch.where(track, torch.minimum(acc['zmin'], pos[:, 2]), acc['zmin'])
         acc['zmax'] = torch.where(track, torch.maximum(acc['zmax'], pos[:, 2]), acc['zmax'])
+        if self.dz_log is not None:
+            self.dz_log.append(torch.where(track, (pos[:, 2] - self.alt_lock['z']).abs(), torch.nan))
         inside = ((pos[:, None, :2] - self.box_pos[..., :2]).abs() < pad).all(-1).any(-1)
         acc['over'] += (track & inside & ~bo).float()
         for cx in CROSS_X:
@@ -563,6 +568,8 @@ class RQ1S1Env(WarehouseEnv):
                     crossings=int(acc['cross_n'][j]), cross_absy_max=acc['cross_absy'][j] if acc['cross_n'][j] else None,
                     detour=bool(acc['cross_n'][j] and acc['cross_absy'][j] > 3.52),
                     backoff_pre_m2_m=acc['backoff'][j])
+                if self.planar:
+                    self.records[-1].update(altitude_violation=altitude_violation(acc['zmin'][j], acc['zmax'][j]))
 
     def describe(self):
         return dict(num_envs=self.num_envs, dt=self.dt, decision_ticks=DECISION_TICKS,

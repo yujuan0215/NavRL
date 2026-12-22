@@ -10,6 +10,16 @@ so every path uses the same functions:
 """
 import torch
 
+PLANAR = ('planar_yaw', 'planar_yaw_g4')      # lock gain 1.5 | 4.0 (the gain itself is always read from the config / cfg)
+# Altitudes at which a padded h044 box always blocks the drone centre, whatever its vertical phase:
+# (1.2 + 0.1) - 0.42 .. (1.2 - 0.1) + 0.42. Evaluation only: a planar episode with any tick outside is an
+# altitude_violation and does not count as an official success.
+LOCK_BAND = (0.88, 1.52)
+
+
+def altitude_violation(zmin, zmax):
+    return bool(zmin < LOCK_BAND[0] or zmax > LOCK_BAND[1])
+
 
 def lock_params(action_cfg):
     """(z, gain, vmax) from rq1_action.altitude_lock, or None (no lock: every other action variant)."""

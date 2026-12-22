@@ -31,6 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import train_s1   # noqa: E402  (puts the shared benchmark on sys.path)
+from s1_action import PLANAR, altitude_violation   # noqa: E402
 
 
 def parse():
@@ -62,7 +63,7 @@ def install(config, ckpt_cfg, output_dir, mode=None):
         from s1_shared_env import RQ1S1SharedEnv
         shared_env.SharedEnv = RQ1S1SharedEnv
     env_cls = shared_env.SharedEnv
-    if ckpt_cfg['action'] in ('rq1_yaw', 'planar_yaw'):
+    if ckpt_cfg['action'] == 'rq1_yaw' or ckpt_cfg['action'] in PLANAR:
         def _step(env, flight, ego, velocities):
             target = s1_adapter.TARGET_YAW[0].reshape(1, 1, 1).to(ego.device)
             motors = flight(ego, target_vel=velocities, target_yaw=target)
@@ -152,7 +153,9 @@ def install(config, ckpt_cfg, output_dir, mode=None):
                    decisions=len(s1_adapter.EPISODE_LOGS[-1]['decision_ticks']) if s1_adapter.EPISODE_LOGS else None,
                    z_min=min(r[3] for r in rows[1:]) if len(rows) > 1 else None,
                    z_max=max(r[3] for r in rows[1:]) if len(rows) > 1 else None,
-                   over_ticks_upper_bound=tr['over'])
+                   over_ticks=tr['over'] - int(bool(row['scripted_dynamic_obstacle_collision'])))   # minus the hit tick
+        if ckpt_cfg['action'] in PLANAR:      # evaluation-side rule: official success excludes altitude violations
+            row['altitude_violation'] = altitude_violation(row['z_min'], row['z_max'])
         log = s1_adapter.EPISODE_LOGS[-1] if s1_adapter.EPISODE_LOGS else None
         tdir = output_dir / 'trajectories'
         tdir.mkdir(exist_ok=True)
@@ -193,7 +196,7 @@ def main():
                 checkpoint_sha256=train_s1.sha256(args.checkpoint), checkpoint_cfg=cc, cond=ckpt.get('cond'),
                 runner='benchmark/mission_runner.run_missions (shared, 384d6bc)', method='s1_adapter:create',
                 env_replaced=cc['obsheight'] != 'h044',
-                step_passes_target_yaw=cc['action'] in ('rq1_yaw', 'planar_yaw'), altitude_lock=cc.get('altitude_lock'),
+                step_passes_target_yaw=cc['action'] == 'rq1_yaw' or cc['action'] in PLANAR, altitude_lock=cc.get('altitude_lock'),
                 alt_safety=__import__('s1_evalopts').alt_safety_desc() if args.alt_safety else None,
                 safety_filter=__import__('s1_evalopts').safety_desc(mode), checkpoint_safety=cc.get('safety', 'none'),
                 speed=targs.speed, speed_k=float(config.rq1_speed.k),
@@ -222,6 +225,16 @@ def main():
         meta.update(box_collision_band=band, env_class=env_name)
         (args.output_dir / 'rq1_shared_eval.json').write_text(json.dumps(meta, indent=2))
         run_missions(rargs, cfg, config, None, runtime, scenario)
+        if cc['action'] in PLANAR:
+            eps = json.loads((args.output_dir / 'episodes.json').read_text())
+            ok = [e for e in eps if e['mission_success']]
+            lock = dict(n=len(eps), success_raw=len(ok) / len(eps),
+                        success_official=sum(not e['altitude_violation'] for e in ok) / len(eps),
+                        altitude_violations=sum(e['altitude_violation'] for e in eps),
+                        z_min=min(e['z_min'] for e in eps), z_max=max(e['z_max'] for e in eps),
+                        over_ticks=sum(e['over_ticks'] for e in eps))
+            (args.output_dir / 'lock_summary.json').write_text(json.dumps(lock, indent=2))
+            print(json.dumps(lock), flush=True)
         print('NAVRL_RUN_COMPLETE', flush=True)
         app.close(skip_cleanup=True)
     except BaseException:
