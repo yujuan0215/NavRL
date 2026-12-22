@@ -1,0 +1,11 @@
+# PPO schedule lock (RQ1 7.21, with planar_yaw): gamma 0.997 (train.py default 0.99); lr fixed at 3e-4; entropy
+# coefficient 0.01 for iterations < ent_start, then linear to ent_end over [ent_start, ent_stop) and ent_end after;
+# after every optimizer step the policy's logstd parameter is projected to [logstd_min, logstd_max] (s1_ppo).
+# train.py itself is unchanged: train_s1.py sets args.gamma / args.ent and wraps the Adam train.py creates.
+name: lock
+gamma: 0.997
+ent_start: 800
+ent_stop: 1600
+ent_end: 1.0e-3
+logstd_min: -3.0
+logstd_max: -0.5

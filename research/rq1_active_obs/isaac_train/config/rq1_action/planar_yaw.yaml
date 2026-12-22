@@ -1,0 +1,13 @@
+# Named variant planar_yaw (RQ1 7.21): [vx, vy, yaw_rate]; the altitude is not a policy output.
+# Internally expanded to the rq1_yaw layout [vx, vy, 0, yaw_rate] (s1_action.expand_planar); every physics tick
+# vz = clamp(gain * (z - altitude), -vmax, vmax) on the measured altitude (s1_action.altitude_lock_vz) is sent to
+# Lee with the horizontal command, in the training env, eval_s1.py and the runner adapter alike. Yaw exactly as
+# rq1_yaw (rate integrated into Lee's target_yaw, lead clamp, head_unlock in training). Observation unchanged.
+name: planar_yaw
+act_dim: 3
+yaw_rate_max: 0.8
+yaw_lead_max: 0.3
+altitude_lock:
+  z: 1.2
+  gain: 1.5
+  vmax: 0.45

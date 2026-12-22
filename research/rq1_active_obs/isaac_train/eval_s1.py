@@ -10,6 +10,10 @@ are outside training. --no-look-too adds a copy of every seed with the no_look c
 Options (s1_evalopts.py, off by default): --alt-safety applies the altitude safety filter between the policy and
 Lee every tick, --full-safety the altitude + wall filter; --tick-diag also writes ticks.pt (per-tick command /
 velocity / nearest box).
+--layout canon | mirror (7.21; rq1_layout): box centres as trained / y negated. The lock diagnostics (s1_env
+enable_lock_diag: per-tick z range, ticks over / under a box, detour |y| at x = +-2, back-off before x = -2) are
+always on (evaluation only). --act-diag also writes actions.pt (per-decision policy mean action and the Lee velocity
+command of the decision's first tick, for the eval_s1 / run_s1_shared parity check).
 Writes episodes.json (one row per episode) and summary.json (per seed set and condition).
 """
 import argparse
@@ -47,6 +51,9 @@ def parse():
                    help='write per-decision box visibility (observation the policy acted on) to visibility.pt')
     p.add_argument('--speed', choices=['k075', 'k100', 'k125', 'k150', 'k200'], default=None,
                    help="box speed variant (default: the checkpoint's training speed)")
+    p.add_argument('--layout', choices=['canon', 'mirror'], default='canon',
+                   help='box layout (rq1_layout): canon, or mirror (every box centre y negated)')
+    p.add_argument('--act-diag', action='store_true', help='write per-decision actions / first-tick commands to actions.pt')
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--label', default='')
     return p.parse_args()
@@ -70,6 +77,13 @@ def summarize(rows):
                frac_mid_above_box=mean([r['frac_mid_above_box'] for r in rows if r['frac_mid_above_box'] is not None]),
                frac_mid_below_box=mean([r['frac_mid_below_box'] for r in rows if r['frac_mid_below_box'] is not None]),
                mean_abs_yaw=mean([r['mean_abs_yaw'] for r in rows]))
+    if rows and 'zmin' in rows[0]:              # lock diagnostics (7.21)
+        out.update(z_min=min(r['zmin'] for r in rows), z_max=max(r['zmax'] for r in rows),
+                   over_ticks=sum(r['over_ticks'] for r in rows),
+                   episodes_with_over_ticks=sum(r['over_ticks'] > 0 for r in rows),
+                   detour_frac=sum(r['detour'] for r in rows) / n,
+                   backoff_gt1m_frac=sum(r['backoff_pre_m2_m'] > 1.0 for r in rows) / n,
+                   backoff_mean_m=mean([r['backoff_pre_m2_m'] for r in rows]))
     looks = [j for r in rows for j in r.get('junctions', [])]
     if looks:
         big = [j for j in looks if abs(j['peak_yaw']) >= LOOK_RAD]
@@ -110,7 +124,7 @@ def main():
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
     cc = ckpt['cfg']
     targs = SimpleNamespace(action=cc['action'], obsheight=cc['obsheight'], num_envs=0, seed=0,
-                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'))
+                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'), layout=args.layout)
     config, scenario = train_s1.compose(targs)
     from omegaconf import OmegaConf
     from isaacsim import SimulationApp
@@ -130,7 +144,8 @@ def main():
                 seeds=args.seeds, no_look_too=args.no_look_too, policy='deterministic mean action',
                 alt_safety=s1_evalopts.alt_safety_desc() if args.alt_safety else None, tick_diag=args.tick_diag,
                 safety_filter=s1_evalopts.safety_desc(safety_mode(args)), checkpoint_safety=cc.get('safety', 'none'),
-                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'),
+                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'), layout=args.layout,
+                checkpoint_layout=cc.get('layout', 'canon'), altitude_lock=cc.get('altitude_lock'),
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                 research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
                 files_sha256={p.name: train_s1.sha256(p) for p in sorted(HERE.glob('*.py'))})
@@ -146,6 +161,8 @@ def main():
         pol = Policy(ckpt['obs_dim'], act_dim=ckpt['act_dim'], recurrent=cc.get('recurrent', True)).to(dev)
         pol.load_state_dict(ckpt['state'], strict=True)
         pol.eval()
+        policy_std = pol.logstd.detach().clamp(-3.0, 0.0).exp().tolist()
+        env.enable_lock_diag()
         N = env.num_envs
         hook = None
         if safety_mode(args) or args.tick_diag:
@@ -157,10 +174,24 @@ def main():
             env.observe()       # recompute the first observation's packet with visibility on (same observation)
         h = pol.init_h(N, dev)
         first = torch.ones(N, dtype=torch.bool, device=dev)
+        acts, cmds = [], []
+        if args.act_diag:                        # record the first tick's Lee velocity command of every decision
+            class LeeRecorder(torch.nn.Module):
+                def __init__(self, inner):
+                    super().__init__()
+                    self.inner = inner
+
+                def forward(self, *a, **k):
+                    if len(cmds) < len(acts):
+                        cmds.append(k['target_vel'][:, 0].detach().clone())
+                    return self.inner(*a, **k)
+            env.lee = LeeRecorder(env.lee)
         with torch.no_grad():
             for _ in range(env.max_decisions + 2):
                 mu, _, h = pol.step(env.obs, h, first)
                 first = torch.zeros_like(first)
+                if args.act_diag:
+                    acts.append(mu.detach().clone())
                 env.decision_step(mu)
                 if bool(env.finished.all()):
                     break
@@ -190,6 +221,10 @@ def main():
         if hook is not None and hook.rows:
             torch.save(dict(ticks=torch.stack(hook.rows).cpu(), columns=s1_evalopts.TICK_COLUMNS, seeds=seeds,
                             conds=conds, dt=env.dt), args.output_dir / 'ticks.pt')
+        if args.act_diag:
+            torch.save(dict(actions=torch.stack(acts).cpu(), commands=torch.stack(cmds).cpu(), seeds=seeds, conds=conds,
+                            note='(T, N, act_dim) policy mean action per decision; (T, N, 3) Lee target_vel at the '
+                                 "decision's first tick"), args.output_dir / 'actions.pt')
         (args.output_dir / 'episodes.json').write_text(json.dumps(rows, indent=1))
         summary = {}
         for s in dict.fromkeys(sets):
@@ -198,6 +233,9 @@ def main():
                 if sel:
                     summary[f'{s}/{c}'] = summarize(sel)
         summary['shelves'] = shelves
+        summary['policy_std'] = policy_std
+        summary['layout'] = dict(layout=args.layout, box_center_env0=(env.box_center_env[0] if env.box_center_env is not None
+                                                                     else env.box_center).tolist())
         vmax_box = env.box_amp.norm(dim=-1)[None] * env.box_freq.abs()              # (N, K): max |v| = |A| f
         summary['box_speed'] = dict(speed_k=env.speed_k, max_mps=vmax_box.max(0).values.tolist(),
                                     mean_episode_max_mps=vmax_box.mean(0).tolist())

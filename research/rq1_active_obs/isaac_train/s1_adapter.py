@@ -6,6 +6,9 @@ observation = s1_obs.pack_observation(packet) with the final goal S01, determini
 decisions. rq1_yaw checkpoints: every tick target_yaw += a3 * yaw_rate_max * dt, then clamped to the measured
 yaw +- yaw_lead_max; the runner launcher (run_s1_shared.py) passes TARGET_YAW to the Lee controller. Fixed-head
 checkpoints return only the velocity (the shared interface; Lee holds the current yaw).
+planar_yaw checkpoints (7.21; cfg action planar_yaw, act_dim 3): the action is expanded with s1_action.expand_planar
+to [vx, vy, 0, yaw rate] and handled as rq1_yaw; every tick (not only on decision ticks) the vz component is
+s1_action.altitude_lock_vz(measured z), as in RQ1S1Env.
 """
 import os
 from pathlib import Path
@@ -13,6 +16,7 @@ from pathlib import Path
 import torch
 
 from s1_obs import DECISION_TICKS, pack_observation, wrap, yaw_of
+from s1_action import expand_planar, altitude_lock_vz
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_GOAL = (6.5, 0.0, 1.2)
@@ -43,7 +47,11 @@ class S1Controller:
         self.vmax, self.vzmax = float(config['vmax']), float(config['vzmax'])
         self.wmax = float(cfg.get('yaw_rate_max') or 0.0)
         self.lead = cfg.get('yaw_lead_max')
-        self.yaw = self.act_dim == 4
+        self.planar = cfg.get('action') == 'planar_yaw'
+        lk = cfg.get('altitude_lock') if self.planar else None
+        self.lock = None if lk is None else {k: float(lk[k]) for k in ('z', 'gain', 'vmax')}
+        assert (self.lock is not None) == self.planar and (not self.planar or self.act_dim == 3)
+        self.yaw = self.act_dim == 4 or self.planar
         self.dt = 1.0 / float(config['physics_hz'])
         self.goal = torch.tensor(config.get('goal', DEFAULT_GOAL), dtype=torch.float32, device=self.device)
         self.reset(seed=None, map_prior=None)
@@ -54,7 +62,7 @@ class S1Controller:
         self.tick = 0
         self.target_yaw = torch.zeros((), device=self.device)
         self.velocity, self.w = None, 0.0
-        self.log = dict(seed=seed, cond=self.cond, decision_ticks=[], target_yaw=[])
+        self.log = dict(seed=seed, cond=self.cond, decision_ticks=[], target_yaw=[], actions=[], commands=[])
         EPISODE_LOGS.append(self.log)
         TARGET_YAW[0] = self.target_yaw.clone() if self.yaw else None
 
@@ -67,6 +75,9 @@ class S1Controller:
             mu, _, self.h = self.policy.step(x, self.h, self.first)
             self.first = torch.zeros_like(self.first)
             a = mu[0].clamp(-1, 1)
+            self.log['actions'].append(a.tolist())
+            if self.planar:
+                a = expand_planar(a)                 # [vx, vy, 0, yaw rate]
             self.velocity = torch.cat([a[:2] * self.vmax, a[2:3] * self.vzmax])
             self.w = float(a[3]) * self.wmax if self.yaw else 0.0
             self.log['decision_ticks'].append(self.tick)
@@ -77,8 +88,13 @@ class S1Controller:
                 target = now + wrap(target - now).clamp(-float(self.lead), float(self.lead))
             self.target_yaw = wrap(target)
             TARGET_YAW[0] = self.target_yaw.clone()
+        velocity = self.velocity.clone()
+        if self.lock is not None:                    # altitude lock, every tick, on the measured z
+            velocity[2] = altitude_lock_vz(obs['ego'][2].to(velocity.dtype), self.lock)
+        if self.tick % self.decision_ticks == 0:
+            self.log['commands'].append(velocity.tolist())
         self.tick += 1
-        return self.velocity.clone()
+        return velocity
 
 
 def create(config):

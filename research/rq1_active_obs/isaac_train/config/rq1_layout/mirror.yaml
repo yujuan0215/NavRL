@@ -1,0 +1,4 @@
+# Box layout (RQ1 7.21) mirror: every box centre's y negated (0.1 -> -0.1, 3 -> -3); amplitudes, phases and
+# frequencies as canon. Collision, sensing, reward and the physical boxes all use the mirrored centres.
+name: mirror
+mirror_prob: 1.0

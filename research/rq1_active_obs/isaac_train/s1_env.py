@@ -29,6 +29,17 @@ scene, Hummingbird, terrain, shelf boxes and ray caster. Differences, all resear
 * Box speed (group rq1_speed): frequencies drawn with the shared rule, then x k. `random` (krand, 7.20; training
   only): every episode draws its own k ~ U(lo, hi) (CPU generator seeded with the episode seed + SPEED_SEED_OFFSET);
   hi follows the iteration (`set_speed_iteration`): hi_start until ramp_start, linear to hi_end at ramp_end, then fixed.
+* planar_yaw (rq1_action, 7.21): act_dim 3 (vx, vy, yaw rate) expanded to the rq1_yaw layout [vx, vy, 0, yaw rate]
+  (s1_action.expand_planar); every physics tick vz = s1_action.altitude_lock_vz(measured z) replaces the vz slot of
+  the command sent to Lee (altitude locked at 1.2 m). Yaw handling, reward terms on the yaw rate and the observation
+  as rq1_yaw; the smoothness term uses the 3-dim action.
+* Box layout (group rq1_layout, 7.21; absent = canon): mirror negates every box centre's y; mix (training only)
+  mirrors each episode with probability 0.5 (CPU generator seeded with the episode seed + LAYOUT_SEED_OFFSET).
+  Per-env centres (box_center_env) feed the box motion, so collision, sensing, reward and the physical boxes agree.
+  canon keeps the original code path (box_center_env None).
+* Lock diagnostics (`enable_lock_diag`, evaluation only; not in observation or reward): per-tick z range, ticks
+  over / under a box (no box collision but drone centre within the padded box footprint |dx|, |dy| < 0.42 m), the
+  largest |y| when crossing x = -2 or x = +2 (detour), and the largest back-off in x before first reaching x = -2.
 """
 import math
 from dataclasses import dataclass, asdict
@@ -41,6 +52,7 @@ from s1_obs import (DECISION_TICKS, SLOTS, CRUISE_Z, EVAL_SEED_SETS, TRAIN_SEED_
                     box_hits, visible_surfaces_batched, pack_observation, segment_enters_sphere,
                     motion_state_batched)
 from s1_ttc import box_visibility, ttc_penalty
+from s1_action import lock_params, expand_planar, altitude_lock_vz
 from warehouse_env import WarehouseEnv
 import reference_env
 
@@ -55,7 +67,7 @@ class RewardCfg:
     shelf_w: float = 0.5
     prox_w: float = 0.2             # - prox_w * sum relu(1 - (d - pad)) * min(|v| / vmax, 1)
     r_alt: float = 0.02             # - r_alt * (z - 1.2)^2
-    yaw_w: float = 0.01             # - yaw_w * a3^2 (rq1_yaw only)
+    yaw_w: float = 0.01             # - yaw_w * (yaw-rate action)^2 (rq1_yaw, planar_yaw)
     smooth_w: float = 0.01          # - smooth_w * |a - a_prev|^2
     r_timeout: float = 0.0          # - r_timeout when the episode times out (rq1_train timeout_penalty)
     ttc_w: float = 0.0              # s1_ttc penalty weight (rq1_train ttc_w; 0 = off)
@@ -67,6 +79,8 @@ class RewardCfg:
 RS_X0, RS_XSPAN, RS_YSPAN, RS_NEAR = -6.5, 11.5, 0.2, 0.8
 START_SEED_OFFSET = 3 * 10 ** 9     # start draw generator: CPU, seeded with episode seed + offset
 SPEED_SEED_OFFSET = 5 * 10 ** 9     # krand: per-episode k draw generator: CPU, seeded with episode seed + offset
+LAYOUT_SEED_OFFSET = 7 * 10 ** 9    # rq1_layout mix: per-episode mirror draw generator: CPU, episode seed + offset
+CROSS_X = (-2.0, 2.0)               # lock diagnostics: detour |y| measured when crossing these x
 
 
 def box_geometry(config):
@@ -113,8 +127,17 @@ class RQ1S1Env(WarehouseEnv):
         """seeds: fixed list, one per env (evaluation, reset_on_done False; the torchrl env metaclass swallows an `auto_reset` keyword); seed_base: training seed stream."""
         self.bench_config, self.mission_scenario = config, scenario
         self._geometry = box_geometry(config)
-        self.yaw_variant = config.rq1_action.name == 'rq1_yaw'
+        self.planar = config.rq1_action.name == 'planar_yaw'
+        self.yaw_variant = config.rq1_action.name in ('rq1_yaw', 'planar_yaw')
         self.act_dim = int(config.rq1_action.act_dim)
+        self.yaw_index = (2 if self.planar else 3) if self.yaw_variant else None   # yaw-rate column of the action
+        self.alt_lock = lock_params(config.rq1_action) if self.planar else None
+        assert (self.alt_lock is not None) == self.planar and self.act_dim == (3 if self.planar else self.act_dim)
+        lay = config.rq1_layout if 'rq1_layout' in config else None
+        self.layout = str(lay.name) if lay is not None else 'canon'
+        self.mirror_prob = float(lay.mirror_prob) if lay is not None else 0.0
+        assert self.layout != 'mix' or seeds is None, 'rq1_layout mix is training only'
+        self.lock_diag = False      # enable_lock_diag(): evaluation-only anti-cheat diagnostics
         self.wmax = float(config.rq1_action.yaw_rate_max) if self.yaw_variant else 0.0
         lead = config.rq1_action.get('yaw_lead_max') if self.yaw_variant else None
         self.yaw_lead = None if lead is None else float(lead)
@@ -165,6 +188,8 @@ class RQ1S1Env(WarehouseEnv):
         z = lambda *s, **kw: torch.zeros(*s, device=dev, **kw)
         self.box_phase, self.box_freq = z(N, K), z(N, K)
         self.ep_k = torch.full((N,), self.speed_k, device=dev)
+        self.ep_mirror = z(N, dtype=torch.bool)
+        self.box_center_env = None if self.layout == 'canon' else self.box_center.expand(N, K, 3).clone()
         self.box_pos, self.box_vel = z(N, K, 3), z(N, K, 3)
         self._box_state = z(K, N, 13)
         self._box_state[..., 3] = 1.
@@ -218,7 +243,8 @@ class RQ1S1Env(WarehouseEnv):
 
     def _move_boxes(self):
         elapsed = (self.tick.float() * self.dt)[:, None]
-        self.box_pos, self.box_vel = motion_state_batched(self.box_center, self.box_amp, self.box_phase, self.box_freq, elapsed)
+        center = self.box_center if self.box_center_env is None else self.box_center_env     # canon: original path
+        self.box_pos, self.box_vel = motion_state_batched(center, self.box_amp, self.box_phase, self.box_freq, elapsed)
 
     # ---- reset
     def _next_seed(self, i):
@@ -244,6 +270,13 @@ class RQ1S1Env(WarehouseEnv):
                 self.speed_draws.append(k)
             self.ep_k[i] = k
             self.box_freq[i] *= k
+            if self.box_center_env is not None:          # rq1_layout mirror / mix
+                m = self.mirror_prob >= 1.0 or (self.mirror_prob > 0.0 and float(torch.rand(
+                    1, generator=torch.Generator().manual_seed(int(seed) + LAYOUT_SEED_OFFSET))) < self.mirror_prob)
+                self.ep_mirror[i] = m
+                self.box_center_env[i] = self.box_center
+                if m:
+                    self.box_center_env[i, :, 1] = -self.box_center[:, 1]
         n = len(ids)
         self.tick[ids] = 0
         self._move_boxes()                                       # the new episodes' boxes at t = 0
@@ -254,6 +287,8 @@ class RQ1S1Env(WarehouseEnv):
             v[ids] = 0.
         self.acc['min_static'][ids] = torch.inf
         self.acc['min_dyn'][ids] = torch.inf
+        if self.lock_diag:
+            self._lock_diag_reset(ids)
         self.drone._reset_idx(ids, False)
         pos = self.start.expand(n, 1, 3).clone()
         if self.random_start:
@@ -277,6 +312,39 @@ class RQ1S1Env(WarehouseEnv):
             view.flush()
         self.state = self.drone.get_state(env_frame=False)
         self.prev_dist[ids] = (self.goal - pos[:, 0]).norm(dim=-1)
+
+    # ---- lock diagnostics (evaluation only)
+    LOCK_KEYS = ('zmin', 'zmax', 'over', 'cross_n', 'cross_absy', 'crossed_m2', 'xrun', 'backoff')
+
+    def enable_lock_diag(self):
+        z = lambda: torch.zeros(self.num_envs, device=self.device)
+        for k in self.LOCK_KEYS:
+            self.acc[k] = z()
+        self.lock_diag = True
+        self._lock_diag_reset(torch.arange(self.num_envs, device=self.device))
+
+    def _lock_diag_reset(self, ids):
+        acc = self.acc
+        for k in self.LOCK_KEYS:
+            acc[k][ids] = 0.
+        acc['zmin'][ids], acc['zmax'][ids] = torch.inf, -torch.inf
+        acc['xrun'][ids] = -torch.inf          # running max x before first reaching x = -2 (set from the first tick)
+
+    def _lock_diag_tick(self, prev, pos, bo, track):
+        acc, pad = self.acc, self.box_dims[:, :2] / 2 + self.pad             # 0.42 m for the 0.44 m footprint
+        acc['zmin'] = torch.where(track, torch.minimum(acc['zmin'], pos[:, 2]), acc['zmin'])
+        acc['zmax'] = torch.where(track, torch.maximum(acc['zmax'], pos[:, 2]), acc['zmax'])
+        inside = ((pos[:, None, :2] - self.box_pos[..., :2]).abs() < pad).all(-1).any(-1)
+        acc['over'] += (track & inside & ~bo).float()
+        for cx in CROSS_X:
+            cross = track & ((prev[:, 0] - cx) * (pos[:, 0] - cx) <= 0) & (prev[:, 0] != pos[:, 0])
+            acc['cross_n'] += cross.float()
+            acc['cross_absy'] = torch.where(cross, torch.maximum(acc['cross_absy'], pos[:, 1].abs()), acc['cross_absy'])
+        pre = track & (acc['crossed_m2'] == 0)
+        acc['xrun'] = torch.where(pre, torch.maximum(acc['xrun'], pos[:, 0]), acc['xrun'])
+        acc['backoff'] = torch.where(pre, torch.maximum(acc['backoff'], acc['xrun'] - pos[:, 0]), acc['backoff'])
+        acc['crossed_m2'] = torch.where(track & (pos[:, 0] >= CROSS_X[0]), torch.ones_like(acc['crossed_m2']),
+                                        acc['crossed_m2'])
 
     def set_speed_iteration(self, it):
         """krand: upper end of the k range at training iteration `it`."""
@@ -334,11 +402,12 @@ class RQ1S1Env(WarehouseEnv):
     def decision_step(self, action):
         N, dev = self.num_envs, self.device
         a = action.clamp(-1, 1)
+        a4 = expand_planar(a) if self.planar else a        # planar_yaw: [vx, vy, 0, yaw rate]; else unchanged
         idle = self.finished
-        cmd = torch.cat([a[:, :2] * self.vmax, a[:, 2:3] * self.vzmax], -1)
+        cmd = torch.cat([a4[:, :2] * self.vmax, a4[:, 2:3] * self.vzmax], -1)
         cmd = limit_velocity(cmd, self.vmax, self.vzmax)
         cmd = torch.where(idle[:, None], torch.zeros_like(cmd), cmd)
-        w = a[:, 3] * self.wmax * self.w_scale if self.yaw_variant else None
+        w = a4[:, 3] * self.wmax * self.w_scale if self.yaw_variant else None
         z = lambda: torch.zeros(N, dtype=torch.bool, device=dev)
         done, shelf_c, box_c, oob, success, timeout = z(), z(), z(), z(), z(), z()
         ceiling, floor = z(), z()
@@ -358,7 +427,12 @@ class RQ1S1Env(WarehouseEnv):
                 self.target_yaw = wrap(target)
             ego = self.state[..., :13]
             yaw_target = self.target_yaw[:, None, None] if w is not None else None
-            motors = self.lee(ego, target_vel=cmd[:, None], target_yaw=yaw_target)
+            if self.alt_lock is not None:                   # planar_yaw: altitude lock on the measured z, every tick
+                cmd_t = cmd.clone()
+                cmd_t[:, 2] = torch.where(idle, 0., altitude_lock_vz(ego[:, 0, 2], self.alt_lock))
+            else:
+                cmd_t = cmd
+            motors = self.lee(ego, target_vel=cmd_t[:, None], target_yaw=yaw_target)
             self.drone.apply_action(motors)
             self.sim.step(render=False)
             self.tick += 1
@@ -394,6 +468,8 @@ class RQ1S1Env(WarehouseEnv):
             dyn = ((q - self.box_pos).abs() - self.box_dims / 2).clamp_min(0).norm(dim=-1).amin(-1)
             acc['min_static'] = torch.where(track, torch.minimum(acc['min_static'], stat), acc['min_static'])
             acc['min_dyn'] = torch.where(track, torch.minimum(acc['min_dyn'], dyn), acc['min_dyn'])
+            if self.lock_diag:
+                self._lock_diag_tick(prev, pos, bo, track)
             done |= new
         live = ~done
         end_pos = torch.where(live[:, None], self.state[:, 0, :3], end_pos)
@@ -426,7 +502,7 @@ class RQ1S1Env(WarehouseEnv):
             self.ttc_stats[2] += float(act.sum())
         reward = reward - rc.r_alt * (end_pos[:, 2] - CRUISE_Z) ** 2
         if self.yaw_variant:
-            reward = reward - rc.yaw_w * a[:, 3] ** 2
+            reward = reward - rc.yaw_w * a4[:, 3] ** 2
         reward = reward - rc.smooth_w * ((a - self.prev_act) ** 2).sum(-1)
         reward = torch.where(idle, torch.zeros_like(reward), reward)
         self.prev_dist, self.prev_act = dist, a
@@ -465,6 +541,7 @@ class RQ1S1Env(WarehouseEnv):
         final = end_pos[ids].tolist()
         starts = self.start_pos[ids].tolist()
         ks = self.ep_k[ids].tolist()
+        mir = self.ep_mirror[ids].tolist()
         for j in range(len(ids)):
             outcome = next((k for k in ('success', 'shelf', 'box', 'oob', 'timeout') if cols[k][j]), None)
             self.records.append(dict(
@@ -478,6 +555,14 @@ class RQ1S1Env(WarehouseEnv):
                 path_m=acc['path'][j], min_static_m=acc['min_static'][j], min_dynamic_m=acc['min_dyn'][j],
                 final=[round(c, 3) for c in final[j]], start=[round(c, 3) for c in starts[j]],
                 box_index=cols['box_index'][j] if outcome == 'box' else None, k=ks[j]))
+            if self.layout != 'canon':
+                self.records[-1].update(layout=self.layout, mirrored=bool(mir[j]))
+            if self.lock_diag:
+                self.records[-1].update(
+                    zmin=acc['zmin'][j], zmax=acc['zmax'][j], over_ticks=int(acc['over'][j]),
+                    crossings=int(acc['cross_n'][j]), cross_absy_max=acc['cross_absy'][j] if acc['cross_n'][j] else None,
+                    detour=bool(acc['cross_n'][j] and acc['cross_absy'][j] > 3.52),
+                    backoff_pre_m2_m=acc['backoff'][j])
 
     def describe(self):
         return dict(num_envs=self.num_envs, dt=self.dt, decision_ticks=DECISION_TICKS,
@@ -490,4 +575,6 @@ class RQ1S1Env(WarehouseEnv):
                     reward=asdict(self.reward_cfg), no_look=self.no_look if isinstance(self.no_look, bool) else 'mask', start=self.start.tolist(),
                     goal=self.goal.tolist(), tolerance=self.radius, padding=self.pad, bounds=self.bounds,
                     max_episode_time_s=self.t_max, train_variant=self.train_variant, random_start=self.random_start,
-                    speed=self.bench_config.rq1_speed.name, speed_k=self.speed_k, speed_random=self.speed_random)
+                    speed=self.bench_config.rq1_speed.name, speed_k=self.speed_k, speed_random=self.speed_random,
+                    altitude_lock=self.alt_lock, layout=self.layout, mirror_prob=self.mirror_prob,
+                    layout_seed_offset=LAYOUT_SEED_OFFSET if self.layout == 'mix' else None)

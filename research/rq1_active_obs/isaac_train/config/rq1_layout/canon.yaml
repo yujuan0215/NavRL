@@ -1,0 +1,4 @@
+# Box layout (RQ1 7.21) canon: the canonical warehouse_single box centres (scenario.center), unchanged.
+# Composed with +rq1_layout=<name> (a new group; rq1_s1.yaml is not edited). Absent = canon.
+name: canon
+mirror_prob: 0.0

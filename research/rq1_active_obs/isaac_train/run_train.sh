@@ -4,7 +4,7 @@
 #   bash run_train.sh NAME SCRIPT MODE [args...]
 #     NAME    output directory under research/rq1_active_obs/isaac_train/runs/ (must not exist;
 #             RQ1_OUT_ROOT=<dir> writes and reads checkpoints there instead)
-#     SCRIPT  train_s1.py | eval_s1.py | run_s1_shared.py
+#     SCRIPT  train_s1.py | eval_s1.py | run_s1_shared.py | check_721.py
 #     MODE    train_s1.py: smoke | bench | check | train ; eval_s1.py, run_s1_shared.py: eval
 #   e.g. bash run_train.sh bench_n256 train_s1.py bench --num-envs 256
 #
@@ -13,6 +13,7 @@
 # mounted read-only. Research code: isaac_train/*.py, ../train.py (Policy / train() source) and the 3D-B
 # adapter, read-only. Only runs/NAME is written. While the container runs, the host samples GPU memory
 # (nvidia-smi, whole GPU) into runs/NAME/gpu_mem.csv.
+# RQ1_TIMEOUT (s, default 36000): on timeout the container itself is stopped (docker stop), not only the CLI (7.21).
 set -euo pipefail
 NAME=${1:?name}; SCRIPT=${2:?script}; shift 2
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,7 +27,7 @@ INPUTS=${RQ1_INPUTS:-$OUT_ROOT}                 # checkpoints for eval_s1.py, mo
 STAGE_ROOT=${RQ1_STAGE:-${TMPDIR:-/tmp}/rq1-stage-$(id -un)}
 TIMEOUT=${RQ1_TIMEOUT:-36000}
 
-[[ "$SCRIPT" == train_s1.py || "$SCRIPT" == eval_s1.py || "$SCRIPT" == run_s1_shared.py ]] || { echo "unknown script $SCRIPT" >&2; exit 1; }
+[[ "$SCRIPT" == train_s1.py || "$SCRIPT" == eval_s1.py || "$SCRIPT" == run_s1_shared.py || "$SCRIPT" == check_721.py ]] || { echo "unknown script $SCRIPT" >&2; exit 1; }
 [[ ! -e "$OUT_ROOT/$NAME" ]] || { echo "$OUT_ROOT/$NAME exists; choose a fresh name" >&2; exit 1; }
 [[ "$(git -C "$LAB" -c safe.directory='*' rev-parse HEAD)" == 37ddf626871758333d6ed89cf64ad702aef127d0 ]] || { echo 'unexpected Isaac Lab commit' >&2; exit 1; }
 
@@ -67,9 +68,10 @@ mkdir -p "$OUT_ROOT/.gpu"
 gpu_log="$OUT_ROOT/.gpu/$NAME.csv"
 nvidia-smi --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,noheader,nounits -l 5 > "$gpu_log" &
 smi=$!
-trap 'kill $smi 2>/dev/null || true; [[ -d "$OUT_ROOT/$NAME" ]] && mv "$gpu_log" "$OUT_ROOT/$NAME/gpu_mem.csv" 2>/dev/null || true' EXIT
+cname="rq1-$NAME-$RANDOM"
+trap 'kill $smi 2>/dev/null || true; docker stop -t 10 "$cname" >/dev/null 2>&1 || true; [[ -d "$OUT_ROOT/$NAME" ]] && mv "$gpu_log" "$OUT_ROOT/$NAME/gpu_mem.csv" 2>/dev/null || true' EXIT
 set -x
-timeout --kill-after=20s "$TIMEOUT" docker run --rm --pull=never --name "rq1-$NAME-$RANDOM" \
+timeout --kill-after=20s "$TIMEOUT" docker run --rm --pull=never --name "$cname" \
     --runtime=nvidia --gpus all --user isaac-sim --network host --shm-size=2g \
     -e ACCEPT_EULA=Y -e PRIVACY_CONSENT=Y \
     -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=all \

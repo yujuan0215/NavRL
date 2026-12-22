@@ -1,0 +1,4 @@
+# Box layout (RQ1 7.21) mix (training only): each episode is mirrored with probability 0.5, drawn with a CPU
+# generator seeded with the episode seed + s1_env.LAYOUT_SEED_OFFSET (phase / frequency / start / k draws unchanged).
+name: mix
+mirror_prob: 0.5

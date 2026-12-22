@@ -10,7 +10,9 @@
            --time-limit stops a run early (the last checkpoint every --save-every iterations is kept)
 
 PPO hyperparameters are train.py's argparse defaults (lr 3e-4, gamma 0.99, lambda 0.95, clip 0.2, vf 0.5,
-ent 0.01, 4 epochs, 4 minibatches), horizon 64; rq1_yaw runs use head_unlock (100, 200).
+ent 0.01, 4 epochs, 4 minibatches), horizon 64; rq1_yaw / planar_yaw runs use head_unlock (100, 200).
+rq1_ppo lock (7.21): gamma 0.997, entropy coefficient schedule and logstd projection (s1_ppo); per-dimension action
+std logged in env_log.jsonl every iteration. rq1_layout (7.21): --layout canon | mirror | mix (+rq1_layout=...).
 """
 import argparse
 import ast
@@ -51,14 +53,17 @@ def sha256(path):
 def parse():
     p = argparse.ArgumentParser()
     p.add_argument('mode', choices=['smoke', 'bench', 'train', 'check'])
-    p.add_argument('--action', choices=['rq1_yaw', 'shared'], default='rq1_yaw')
+    p.add_argument('--action', choices=['rq1_yaw', 'shared', 'planar_yaw'], default='rq1_yaw')
     p.add_argument('--obsheight', choices=['h044', 'h100', 'h240'], default='h044')
     p.add_argument('--speed', choices=['k075', 'k100', 'k125', 'k150', 'k200', 'krand'], default='k100',
                    help='box speed variant (rq1_speed): frequency multipliers x k')
     p.add_argument('--train', choices=['base', 'rs', 'rstp', 'tp', 'rstpttc'], default='base',
                    help='training variant (rq1_train group); evaluation always uses base')
-    p.add_argument('--ppo', choices=['const', 'anneal'], default='const',
-                   help='PPO schedule (rq1_ppo): anneal = lr and entropy coefficient fall linearly late in training')
+    p.add_argument('--ppo', choices=['const', 'anneal', 'lock'], default='const',
+                   help='PPO schedule (rq1_ppo): anneal = lr and entropy coefficient fall linearly late in training; '
+                        'lock = gamma 0.997, entropy schedule, logstd projection')
+    p.add_argument('--layout', choices=['canon', 'mirror', 'mix'], default='canon',
+                   help='box layout (rq1_layout): mirror = box centres y negated; mix = 50%% of episodes mirrored')
     p.add_argument('--safety', choices=['none', 'full'], default='none',
                    help='full: the s1_evalopts altitude + wall safety filter inside the training env (default none)')
     p.add_argument('--stop-zero-success-at', type=int, default=0,
@@ -86,7 +91,7 @@ def compose(args):
         config = hydra_compose(config_name='rq1_s1', overrides=[
             'scenario=warehouse_single', f'rq1_action={args.action}', f'rq1_obsheight={args.obsheight}',
             f"rq1_train={getattr(args, 'train', 'base')}", f"rq1_speed={getattr(args, 'speed', None) or 'k100'}",
-            f"rq1_ppo={getattr(args, 'ppo', None) or 'const'}"])
+            f"rq1_ppo={getattr(args, 'ppo', None) or 'const'}", f"+rq1_layout={getattr(args, 'layout', None) or 'canon'}"])
     OmegaConf.set_struct(config, True)
     OmegaConf.set_struct(config.method, False)
     scenario = resolve(config)            # shared check: canonical scenario geometry and trajectories
@@ -125,6 +130,7 @@ class VecEnv:
         self.stop_at, self.any_success = stop_zero_success_at, False
         self.schedule = None            # callable(it) at the start of each iteration (rq1_ppo anneal)
         self.sched_state = {}           # logged: current lr / entropy coefficient
+        self.log_hook = None            # callable() -> dict logged every iteration (rq1_ppo lock: action std)
         self.obs_dim, self.act_dim = env.obs_dim, env.act_dim
         self.log = open(log_path, 'a') if log_path else None
         self.n = 0
@@ -186,6 +192,8 @@ class VecEnv:
             kd, self.env.speed_draws = self.env.speed_draws, []
             rec.update(speed_hi=self.env.speed_hi, k_drawn=len(kd), k_mean=mean(kd), k_max=max(kd) if kd else None)
         rec.update(self.sched_state)
+        if self.log_hook is not None:
+            rec.update(self.log_hook())
         st = getattr(self.env, 'ttc_stats', None)
         if st is not None and self.env.reward_cfg.ttc_w > 0:      # TTC penalty (rstpttc): mean per active decision
             rec.update(ttc_mean=st[0] / max(st[2], 1), ttc_frac=st[1] / max(st[2], 1))
@@ -202,10 +210,13 @@ class VecEnv:
 
 def cond_name(args):
     train = getattr(args, 'train', 'base')
-    return (f"s1_{'yaw' if args.action == 'rq1_yaw' else 'fix'}_{args.obsheight}" + ('' if train == 'base' else f'_{train}')
+    head = {'rq1_yaw': 'yaw', 'planar_yaw': 'pyaw'}.get(args.action, 'fix')
+    layout = getattr(args, 'layout', None) or 'canon'
+    return (f"s1_{head}_{args.obsheight}" + ('' if train == 'base' else f'_{train}')
             + ('_safe' if getattr(args, 'safety', 'none') == 'full' else '')
             + ('' if (getattr(args, 'speed', None) or 'k100') == 'k100' else f'_{args.speed}')
-            + ('' if (getattr(args, 'ppo', None) or 'const') == 'const' else f'_{args.ppo}'))
+            + ('' if (getattr(args, 'ppo', None) or 'const') == 'const' else f'_{args.ppo}')
+            + ('' if layout == 'canon' else f'_{layout}'))
 
 
 def build_env(args, config, scenario, **kw):
@@ -232,7 +243,8 @@ def checkpoint_cfg(env, args):
                 yaw_rate_max=d['yaw_rate_max'], yaw_lead_max=d['yaw_lead_max'], reward=d['reward'], train_seed_base=getattr(env, 'seed_base', None),
                 train=d['train_variant'], random_start=d['random_start'], safety=getattr(args, 'safety', 'none'), speed=d['speed'], speed_k=d['speed_k'],
                 speed_random=d['speed_random'], ppo=getattr(args, 'ppo', 'const'),
-                head_unlock=list(HEAD_UNLOCK) if args.action == 'rq1_yaw' else None)
+                head_unlock=list(HEAD_UNLOCK) if args.action in ('rq1_yaw', 'planar_yaw') else None,
+                altitude_lock=d['altitude_lock'], layout=d['layout'], mirror_prob=d['mirror_prob'])
 
 
 def train_args(args, out):
@@ -277,7 +289,7 @@ def smoke(args, config, scenario):
     a = torch.zeros(N, env.act_dim, device=dev)
     a[:, 0] = 1.0
     if env.yaw_variant:
-        a[:, 3] = yaw_cmd
+        a[:, env.yaw_index] = yaw_cmd
     rows, tick0 = [], int(env.tick[0])
     for k in range(20):
         env.decision_step(a)
@@ -339,7 +351,7 @@ def check(args, config, scenario):
     for lead in (env.yaw_lead, None):
         def act(k):
             a = torch.zeros(N, env.act_dim, device=dev)
-            a[:, 3] = 1.0
+            a[:, env.yaw_index] = 1.0
             a[1::2, 0] = 1.0                     # odd envs also fly forward
             return a
         log = run(act, 30, lead)                 # 2.9 s: forward envs stay short of the first junction
@@ -359,7 +371,8 @@ def check(args, config, scenario):
     def act(k):
         st = env.state[:, 0]
         a = torch.zeros(N, env.act_dim, device=dev)
-        a[:, 2] = (2.0 * (hz - st[:, 2]) / env.vzmax).clamp(-1, 1)
+        if not env.planar:                       # planar_yaw: altitude held by the lock (column 2 is the yaw rate)
+            a[:, 2] = (2.0 * (hz - st[:, 2]) / env.vzmax).clamp(-1, 1)
         t = k * DECISION_TICKS * dt
         go = (st[:, 0] < 5.5).float()
         for i in range(N):
@@ -371,8 +384,8 @@ def check(args, config, scenario):
             if p == 'zigzag':
                 a[i, 0] = 0.7 * go[i]
                 a[i, 1] = 0.3 * (1.0 if int(t / 1.0) % 2 == 0 else -1.0) * go[i]
-            if p.endswith('yaw_sweep') and env.act_dim == 4:
-                a[i, 3] = 1.0 if int(t / 2.0) % 2 == 0 else -1.0
+            if p.endswith('yaw_sweep') and env.yaw_variant:
+                a[i, env.yaw_index] = 1.0 if int(t / 2.0) % 2 == 0 else -1.0
         return a
     log = run(act, env.max_decisions, env.yaw_lead)
     hold = {}
@@ -479,9 +492,27 @@ def train_mode(args, config, scenario):
                 g['lr'] = lr
             vec.sched_state.update(lr=lr, ent_coef=targs.ent)
         vec.schedule = schedule
+    proj = None
+    if pc.name == 'lock':
+        # train.py unchanged: gamma via args.gamma; entropy coefficient via args.ent at the start of each iteration;
+        # logstd projected to [logstd_min, logstd_max] after every Adam step (s1_ppo); lr stays 3e-4.
+        import s1_ppo
+        targs.gamma = float(pc.gamma)
+        ns = train.__globals__
+        proj = s1_ppo.LogstdProjection(ns, pc.logstd_min, pc.logstd_max).install()
+
+        def schedule(it):
+            targs.ent = s1_ppo.ent_at(it, pc, PPO['ent'])
+            vec.sched_state.update(ent_coef=targs.ent, gamma=targs.gamma, lr=PPO['lr'])
+        vec.schedule = schedule
+        vec.log_hook = lambda: dict(std=proj.std(), logstd=proj.logstd())
+    ppo_meta = dict(PPO, gamma=targs.gamma, horizon=args.horizon, iters=args.iters, num_envs=args.num_envs,
+                    seed=args.seed, save_every=args.save_every, schedule=pc.name)
+    if pc.name == 'lock':
+        ppo_meta.update(ent_start=int(pc.ent_start), ent_stop=int(pc.ent_stop), ent_end=float(pc.ent_end),
+                        logstd_project=[float(pc.logstd_min), float(pc.logstd_max)])
     meta = json.loads((args.output_dir / 'rq1_train.json').read_text())
-    meta.update(cond=cond, checkpoint_cfg=conds[cond], ppo=dict(PPO, horizon=args.horizon, iters=args.iters,
-                num_envs=args.num_envs, seed=args.seed, save_every=args.save_every), time_limit_s=args.time_limit)
+    meta.update(cond=cond, checkpoint_cfg=conds[cond], ppo=ppo_meta, time_limit_s=args.time_limit)
     (args.output_dir / 'rq1_train.json').write_text(json.dumps(meta, indent=2))
     stopped, early = False, None
     t0 = time.time()
@@ -496,6 +527,9 @@ def train_mode(args, config, scenario):
         shutil.copyfile(ck, run_dir / 'policy.pt')
         early = dict(at_iteration=e.args[0], reason='training success 0 throughout (hovering)', policy_pt_from=ck.name)
     torch.optim.Adam = adam
+    if proj is not None:
+        proj.restore()
+        meta.update(final_logstd=proj.logstd(), final_std=proj.std())
     meta.update(stopped_at_time_limit=stopped, early_stop=early, train_wall_s=time.time() - t0,
                 train_seeds_used=[getattr(env, 'seed_base', None), env.seed_next - 1],
                 torch_max_allocated_gb=torch.cuda.max_memory_allocated() / 2 ** 30)
@@ -515,7 +549,7 @@ def main():
     OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
     provenance = dict(label=args.label, argv=sys.argv, mode=args.mode, action=args.action, obsheight=args.obsheight,
                       train=args.train, stop_zero_success_at=args.stop_zero_success_at, safety=args.safety,
-                      speed=args.speed, ppo=args.ppo,
+                      speed=args.speed, ppo=args.ppo, layout=args.layout,
                       num_envs=args.num_envs, seed=args.seed,
                       shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                       research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),

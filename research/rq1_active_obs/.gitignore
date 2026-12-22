@@ -7,3 +7,4 @@ isaac_train/runs_prelim/
 isaac_train/runs_incomplete/
 isaac_train/runs_best/
 isaac_train/runs_final/
+isaac_train/runs_lock/

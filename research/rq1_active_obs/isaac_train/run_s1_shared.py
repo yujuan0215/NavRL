@@ -13,6 +13,10 @@ Runs the unmodified shared run_missions (warehouse_single, seeds 10000-10011, ev
 4. --alt-safety / --full-safety (default off): the altitude (or altitude + wall) safety filter of s1_evalopts.py
    on the commanded velocity, every tick between the controller (after the shared limit_velocity) and Lee.
 5. --speed kXXX (rq1_speed, default: the checkpoint's): set_scenario draws as shared, then frequencies x k.
+6. planar_yaw (7.21): as rq1_yaw (target_yaw passed to Lee); the adapter sets vz from the altitude lock every tick.
+   Canonical box layout only. Per-episode z range and ticks over / under a box (drone centre within the padded box
+   footprint without a collision) are added to each row; the adapter's per-decision actions and first-tick
+   commands are written with the trajectory.
 """
 import argparse
 import gzip
@@ -58,7 +62,7 @@ def install(config, ckpt_cfg, output_dir, mode=None):
         from s1_shared_env import RQ1S1SharedEnv
         shared_env.SharedEnv = RQ1S1SharedEnv
     env_cls = shared_env.SharedEnv
-    if ckpt_cfg['action'] == 'rq1_yaw':
+    if ckpt_cfg['action'] in ('rq1_yaw', 'planar_yaw'):
         def _step(env, flight, ego, velocities):
             target = s1_adapter.TARGET_YAW[0].reshape(1, 1, 1).to(ego.device)
             motors = flight(ego, target_vel=velocities, target_yaw=target)
@@ -103,6 +107,8 @@ def install(config, ckpt_cfg, output_dir, mode=None):
         tr = env._s1
         tr['min_static'] = min(tr['min_static'], static)
         tr['min_dynamic'] = min(tr['min_dynamic'], dynamic)
+        foot = size[..., :2] / 2 + pad
+        tr['over'] += int(bool(((q[:, :2] - env.dyn_obs_state[:, :2]).abs() < foot).all(-1).any()))
         tgt = s1_adapter.TARGET_YAW[0]
         tr['rows'].append([tick, *[round(c, 4) for c in pos.tolist()], *[round(c, 3) for c in vel.tolist()],
                            round(yaw, 4), None if tgt is None else round(float(tgt), 4), round(static, 3),
@@ -110,7 +116,7 @@ def install(config, ckpt_cfg, output_dir, mode=None):
 
     def reset_idx(self, env_ids):
         orig_reset(self, env_ids)
-        self._s1 = dict(min_static=math.inf, min_dynamic=math.inf, rows=[])
+        self._s1 = dict(min_static=math.inf, min_dynamic=math.inf, rows=[], over=0)
         if hasattr(self, '_lows'):
             p = self.previous_pose[0]
             quat = p.new_tensor([1., 0., 0., 0.])
@@ -143,12 +149,18 @@ def install(config, ckpt_cfg, output_dir, mode=None):
                                  frac_mid_above_box=sum(z > band[1] for z in mid) / len(mid) if mid else None,
                                  frac_mid_below_box=sum(z < band[0] for z in mid) / len(mid) if mid else None),
                    mean_abs_yaw=sum(abs(r[7]) for r in rows) / len(rows),
-                   decisions=len(s1_adapter.EPISODE_LOGS[-1]['decision_ticks']) if s1_adapter.EPISODE_LOGS else None)
+                   decisions=len(s1_adapter.EPISODE_LOGS[-1]['decision_ticks']) if s1_adapter.EPISODE_LOGS else None,
+                   z_min=min(r[3] for r in rows[1:]) if len(rows) > 1 else None,
+                   z_max=max(r[3] for r in rows[1:]) if len(rows) > 1 else None,
+                   over_ticks_upper_bound=tr['over'])
+        log = s1_adapter.EPISODE_LOGS[-1] if s1_adapter.EPISODE_LOGS else None
         tdir = output_dir / 'trajectories'
         tdir.mkdir(exist_ok=True)
         with gzip.open(tdir / f"seed_{ep['seed']}.json.gz", 'wt') as fh:
             json.dump(dict(columns=['tick', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'target_yaw', 'static_clear',
-                                    'dynamic_clear', 'box0_y', 'box1_y'], rows=rows), fh)
+                                    'dynamic_clear', 'box0_y', 'box1_y'], rows=rows,
+                           adapter=dict(actions=log.get('actions'), commands=log.get('commands'),
+                                        decision_ticks=log.get('decision_ticks')) if log else None), fh)
         return row
 
     mission_runner._episode = episode
@@ -164,7 +176,7 @@ def main():
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
     cc = ckpt['cfg']
     targs = SimpleNamespace(action=cc['action'], obsheight=cc['obsheight'], num_envs=1, seed=0,
-                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'))
+                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'), layout='canon')
     config, scenario = train_s1.compose(targs)
     from omegaconf import OmegaConf
     from isaacsim import SimulationApp
@@ -180,7 +192,8 @@ def main():
     meta = dict(label=args.label, argv=sys.argv, checkpoint=args.checkpoint,
                 checkpoint_sha256=train_s1.sha256(args.checkpoint), checkpoint_cfg=cc, cond=ckpt.get('cond'),
                 runner='benchmark/mission_runner.run_missions (shared, 384d6bc)', method='s1_adapter:create',
-                env_replaced=cc['obsheight'] != 'h044', step_passes_target_yaw=cc['action'] == 'rq1_yaw',
+                env_replaced=cc['obsheight'] != 'h044',
+                step_passes_target_yaw=cc['action'] in ('rq1_yaw', 'planar_yaw'), altitude_lock=cc.get('altitude_lock'),
                 alt_safety=__import__('s1_evalopts').alt_safety_desc() if args.alt_safety else None,
                 safety_filter=__import__('s1_evalopts').safety_desc(mode), checkpoint_safety=cc.get('safety', 'none'),
                 speed=targs.speed, speed_k=float(config.rq1_speed.k),
