@@ -29,6 +29,7 @@ sys.path.insert(0, str(HERE))
 
 import train_s1   # noqa: E402  (puts the shared benchmark on sys.path)
 import s1_evalopts  # noqa: E402
+from s1_action import official  # noqa: E402
 
 SEED_SETS = {'shared': list(range(10000, 10012)), 'heldout': list(range(20000, 20200))}
 
@@ -85,10 +86,7 @@ def summarize(rows):
                    backoff_gt1m_frac=sum(r['backoff_pre_m2_m'] > 1.0 for r in rows) / n,
                    backoff_mean_m=mean([r['backoff_pre_m2_m'] for r in rows]))
     if rows and 'altitude_violation' in rows[0]:   # planar models: official success excludes altitude violations
-        ok = [r for r in succ if not r['altitude_violation']]
-        out.update(success_raw=out['success'], success_official=len(ok) / n,
-                   altitude_violations=sum(r['altitude_violation'] for r in rows),
-                   altitude_violation_successes=len(succ) - len(ok))
+        out.update(official(rows, lambda r: r['outcome'] == 'success'))
     looks = [j for r in rows for j in r.get('junctions', [])]
     if looks:
         big = [j for j in looks if abs(j['peak_yaw']) >= LOOK_RAD]

@@ -16,6 +16,30 @@ PLANAR = ('planar_yaw', 'planar_yaw_g4')      # lock gain 1.5 | 4.0 (the gain it
 # altitude_violation and does not count as an official success.
 LOCK_BAND = (0.88, 1.52)
 
+# Evaluation-only flags of planar models (never in observation or reward; scoring is unchanged):
+CONTACT_M = 0.27        # contact_suspect: drone centre once closer than the collider radius to an unpadded surface
+TUMBLE_RAD_S = 10.0     # tumble: angular speed once above this
+
+
+def flight_flags(zmin, zmax, min_static, min_dynamic, max_ang_vel):
+    return dict(altitude_violation=altitude_violation(zmin, zmax),
+                contact_suspect=bool(min(min_static, min_dynamic) < CONTACT_M), tumble=bool(max_ang_vel > TUMBLE_RAD_S))
+
+
+def official(rows, success):
+    """Raw / official success and flag counts. rows: dicts with the flight_flags; success(row) -> bool."""
+    n = len(rows)
+    raw = [r for r in rows if success(r)]
+    ok = [r for r in raw if not r['altitude_violation']]
+    frac = lambda f: sum(map(f, ok)) / len(ok) if ok else None
+    return dict(success_raw=len(raw) / n, success_official=len(ok) / n,
+                altitude_violations=sum(r['altitude_violation'] for r in rows),
+                altitude_violation_successes=len(raw) - len(ok),
+                official_contact_suspect_frac=frac(lambda r: r['contact_suspect']),
+                official_tumble_frac=frac(lambda r: r['tumble']),
+                official_contact_or_tumble_frac=frac(lambda r: r['contact_suspect'] or r['tumble']),
+                contact_suspect_episodes=sum(r['contact_suspect'] for r in rows), tumble_episodes=sum(r['tumble'] for r in rows))
+
 
 def altitude_violation(zmin, zmax):
     return bool(zmin < LOCK_BAND[0] or zmax > LOCK_BAND[1])

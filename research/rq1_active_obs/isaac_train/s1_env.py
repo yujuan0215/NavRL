@@ -52,7 +52,7 @@ from s1_obs import (DECISION_TICKS, SLOTS, CRUISE_Z, EVAL_SEED_SETS, TRAIN_SEED_
                     box_hits, visible_surfaces_batched, pack_observation, segment_enters_sphere,
                     motion_state_batched)
 from s1_ttc import box_visibility, ttc_penalty
-from s1_action import PLANAR, lock_params, expand_planar, altitude_lock_vz, altitude_violation
+from s1_action import PLANAR, lock_params, expand_planar, altitude_lock_vz, flight_flags
 from warehouse_env import WarehouseEnv
 import reference_env
 
@@ -190,6 +190,7 @@ class RQ1S1Env(WarehouseEnv):
         self.box_phase, self.box_freq = z(N, K), z(N, K)
         self.ep_k = torch.full((N,), self.speed_k, device=dev)
         self.ep_mirror = z(N, dtype=torch.bool)
+        self.layout_draws = []          # mirror / mix: mirrored flag of every episode begun (training log)
         self.box_center_env = None if self.layout == 'canon' else self.box_center.expand(N, K, 3).clone()
         self.box_pos, self.box_vel = z(N, K, 3), z(N, K, 3)
         self._box_state = z(K, N, 13)
@@ -275,6 +276,7 @@ class RQ1S1Env(WarehouseEnv):
                 m = self.mirror_prob >= 1.0 or (self.mirror_prob > 0.0 and float(torch.rand(
                     1, generator=torch.Generator().manual_seed(int(seed) + LAYOUT_SEED_OFFSET))) < self.mirror_prob)
                 self.ep_mirror[i] = m
+                self.layout_draws.append(bool(m))
                 self.box_center_env[i] = self.box_center
                 if m:
                     self.box_center_env[i, :, 1] = -self.box_center[:, 1]
@@ -315,7 +317,7 @@ class RQ1S1Env(WarehouseEnv):
         self.prev_dist[ids] = (self.goal - pos[:, 0]).norm(dim=-1)
 
     # ---- lock diagnostics (evaluation only)
-    LOCK_KEYS = ('zmin', 'zmax', 'over', 'cross_n', 'cross_absy', 'crossed_m2', 'xrun', 'backoff')
+    LOCK_KEYS = ('zmin', 'zmax', 'over', 'cross_n', 'cross_absy', 'crossed_m2', 'xrun', 'backoff', 'wmax')
 
     def enable_lock_diag(self):
         z = lambda: torch.zeros(self.num_envs, device=self.device)
@@ -337,6 +339,7 @@ class RQ1S1Env(WarehouseEnv):
         acc, pad = self.acc, self.box_dims[:, :2] / 2 + self.pad             # 0.42 m for the 0.44 m footprint
         acc['zmin'] = torch.where(track, torch.minimum(acc['zmin'], pos[:, 2]), acc['zmin'])
         acc['zmax'] = torch.where(track, torch.maximum(acc['zmax'], pos[:, 2]), acc['zmax'])
+        acc['wmax'] = torch.where(track, torch.maximum(acc['wmax'], self.state[:, 0, 10:13].norm(dim=-1)), acc['wmax'])
         if self.dz_log is not None:
             self.dz_log.append(torch.where(track, (pos[:, 2] - self.alt_lock['z']).abs(), torch.nan))
         inside = ((pos[:, None, :2] - self.box_pos[..., :2]).abs() < pad).all(-1).any(-1)
@@ -569,7 +572,8 @@ class RQ1S1Env(WarehouseEnv):
                     detour=bool(acc['cross_n'][j] and acc['cross_absy'][j] > 3.52),
                     backoff_pre_m2_m=acc['backoff'][j])
                 if self.planar:
-                    self.records[-1].update(altitude_violation=altitude_violation(acc['zmin'][j], acc['zmax'][j]))
+                    self.records[-1].update(flight_flags(acc['zmin'][j], acc['zmax'][j], acc['min_static'][j],
+                                                         acc['min_dyn'][j], acc['wmax'][j]), max_ang_vel=acc['wmax'][j])
 
     def describe(self):
         return dict(num_envs=self.num_envs, dt=self.dt, decision_ticks=DECISION_TICKS,

@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import train_s1   # noqa: E402  (puts the shared benchmark on sys.path)
-from s1_action import PLANAR, altitude_violation   # noqa: E402
+from s1_action import PLANAR, flight_flags, official   # noqa: E402
 
 
 def parse():
@@ -117,7 +117,7 @@ def install(config, ckpt_cfg, output_dir, mode=None):
 
     def reset_idx(self, env_ids):
         orig_reset(self, env_ids)
-        self._s1 = dict(min_static=math.inf, min_dynamic=math.inf, rows=[], over=0)
+        self._s1 = dict(min_static=math.inf, min_dynamic=math.inf, rows=[], over=0, wmax=0.0)
         if hasattr(self, '_lows'):
             p = self.previous_pose[0]
             quat = p.new_tensor([1., 0., 0., 0.])
@@ -128,6 +128,7 @@ def install(config, ckpt_cfg, output_dir, mode=None):
         if hasattr(self, '_s1'):
             st = self.root_state[0, 0]
             record(self, st[:3], st[3:7], st[7:10], int(self.progress_buf.item()))
+            self._s1['wmax'] = max(self._s1['wmax'], float(st[10:13].norm()))
         return out
 
     env_cls._reset_idx = reset_idx
@@ -155,7 +156,8 @@ def install(config, ckpt_cfg, output_dir, mode=None):
                    z_max=max(r[3] for r in rows[1:]) if len(rows) > 1 else None,
                    over_ticks=tr['over'] - int(bool(row['scripted_dynamic_obstacle_collision'])))   # minus the hit tick
         if ckpt_cfg['action'] in PLANAR:      # evaluation-side rule: official success excludes altitude violations
-            row['altitude_violation'] = altitude_violation(row['z_min'], row['z_max'])
+            row.update(flight_flags(row['z_min'], row['z_max'], tr['min_static'], tr['min_dynamic'], tr['wmax']),
+                       max_ang_vel=tr['wmax'])
         log = s1_adapter.EPISODE_LOGS[-1] if s1_adapter.EPISODE_LOGS else None
         tdir = output_dir / 'trajectories'
         tdir.mkdir(exist_ok=True)
@@ -227,10 +229,7 @@ def main():
         run_missions(rargs, cfg, config, None, runtime, scenario)
         if cc['action'] in PLANAR:
             eps = json.loads((args.output_dir / 'episodes.json').read_text())
-            ok = [e for e in eps if e['mission_success']]
-            lock = dict(n=len(eps), success_raw=len(ok) / len(eps),
-                        success_official=sum(not e['altitude_violation'] for e in ok) / len(eps),
-                        altitude_violations=sum(e['altitude_violation'] for e in eps),
+            lock = dict(official(eps, lambda e: e['mission_success']), n=len(eps),
                         z_min=min(e['z_min'] for e in eps), z_max=max(e['z_max'] for e in eps),
                         over_ticks=sum(e['over_ticks'] for e in eps))
             (args.output_dir / 'lock_summary.json').write_text(json.dumps(lock, indent=2))

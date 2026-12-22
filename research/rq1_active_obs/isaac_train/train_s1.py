@@ -191,6 +191,10 @@ class VecEnv:
         if self.env.speed_random:
             kd, self.env.speed_draws = self.env.speed_draws, []
             rec.update(speed_hi=self.env.speed_hi, k_drawn=len(kd), k_mean=mean(kd), k_max=max(kd) if kd else None)
+        if self.env.box_center_env is not None:        # rq1_layout mirror / mix: layouts drawn, success per layout
+            ld, self.env.layout_draws = self.env.layout_draws, []
+            sub = lambda m: [r['outcome'] == 'success' for r in recs if r['mirrored'] == m]
+            rec.update(layout_drawn=len(ld), mirror_frac=mean(ld), succ_canon=mean(sub(False)), succ_mirror=mean(sub(True)))
         rec.update(self.sched_state)
         if self.log_hook is not None:
             rec.update(self.log_hook())
