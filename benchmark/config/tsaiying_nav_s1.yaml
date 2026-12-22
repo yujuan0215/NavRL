@@ -1,0 +1,7 @@
+# Research experiment (tsaiying): navigation policy on S1 (warehouse_single, five scripted obstacles).
+# Canonical sensor, timing, limits, information and evaluation groups are inherited unchanged.
+defaults:
+  - benchmark
+  - method: tsaiying_nav
+  - _self_
+  - override scenario: warehouse_single

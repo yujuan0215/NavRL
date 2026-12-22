@@ -1,0 +1,7 @@
+# Research variant (tsaiying): S0 = open layout (no shelves, so no occlusion) with the five scripted
+# trajectory UAVs flying. Same as `--scenario open_single --override scenario.num_scripted_obstacles=5`.
+defaults:
+  - open_single
+  - _self_
+
+num_scripted_obstacles: 5
