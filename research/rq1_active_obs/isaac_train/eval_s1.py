@@ -14,6 +14,8 @@ velocity / nearest box).
 enable_lock_diag: per-tick z range, ticks over / under a box, detour |y| at x = +-2, back-off before x = -2) are
 always on (evaluation only). --act-diag also writes actions.pt (per-decision policy mean action and the Lee velocity
 command of the decision's first tick, for the eval_s1 / run_s1_shared parity check).
+7.23: the policy class (rq1_policy plain | sym_y) comes from the checkpoint cfg (absent = plain); --mid-y Y fixes the
+middle box's centre y; every row has the side on which the drone first passed the middle box (mid_pass).
 Writes episodes.json (one row per episode) and summary.json (per seed set and condition).
 """
 import argparse
@@ -29,6 +31,7 @@ sys.path.insert(0, str(HERE))
 
 import train_s1   # noqa: E402  (puts the shared benchmark on sys.path)
 import s1_evalopts  # noqa: E402
+import s1_sym  # noqa: E402
 from s1_action import official  # noqa: E402
 
 SEED_SETS = {'shared': list(range(10000, 10012)), 'heldout': list(range(20000, 20200))}
@@ -54,6 +57,8 @@ def parse():
                    help="box speed variant (default: the checkpoint's training speed)")
     p.add_argument('--layout', choices=['canon', 'mirror'], default='canon',
                    help='box layout (rq1_layout): canon, or mirror (every box centre y negated)')
+    p.add_argument('--mid-y', type=float, default=None,
+                   help='evaluation only: fixed centre y of the middle box (index 2); other boxes canonical')
     p.add_argument('--act-diag', action='store_true', help='write per-decision actions / first-tick commands to actions.pt')
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--label', default='')
@@ -87,6 +92,10 @@ def summarize(rows):
                    backoff_mean_m=mean([r['backoff_pre_m2_m'] for r in rows]))
     if rows and 'altitude_violation' in rows[0]:   # planar models: official success excludes altitude violations
         out.update(official(rows, lambda r: r['outcome'] == 'success'))
+    if rows and 'mid_pass' in rows[0]:         # side of the middle box when first passing it (left = +y)
+        out['mid_pass'] = {str(s): dict(n=sum(r['mid_pass'] == s for r in rows),
+                                        success=sum(r['mid_pass'] == s and r['outcome'] == 'success' for r in rows))
+                           for s in ('left', 'right', None)}
     looks = [j for r in rows for j in r.get('junctions', [])]
     if looks:
         big = [j for j in looks if abs(j['peak_yaw']) >= LOOK_RAD]
@@ -120,6 +129,17 @@ def junction_looks(traj, i, dec_dt):
     return out
 
 
+def middle_pass(traj, i):
+    """First active decision with drone x > middle-box x: side = sign of drone y - box y (left = +y, flying +x)."""
+    t = traj[traj[:, i, 6] > 0, i]
+    hit = (t[:, 0] > t[:, 7]).nonzero()
+    if len(hit) == 0:
+        return dict(mid_pass=None, mid_pass_dy=None, mid_end_dy=float(t[-1, 1] - t[-1, 8]))
+    r = t[int(hit[0])]
+    dy = float(r[1] - r[8])
+    return dict(mid_pass='left' if dy > 0 else 'right', mid_pass_dy=dy, mid_end_dy=None)
+
+
 def main():
     args = parse()
     import torch
@@ -127,7 +147,8 @@ def main():
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
     cc = ckpt['cfg']
     targs = SimpleNamespace(action=cc['action'], obsheight=cc['obsheight'], num_envs=0, seed=0,
-                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'), layout=args.layout)
+                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'), layout=args.layout,
+                            policy=cc.get('rq1_policy', 'plain'))
     config, scenario = train_s1.compose(targs)
     from omegaconf import OmegaConf
     from isaacsim import SimulationApp
@@ -147,7 +168,8 @@ def main():
                 seeds=args.seeds, no_look_too=args.no_look_too, policy='deterministic mean action',
                 alt_safety=s1_evalopts.alt_safety_desc() if args.alt_safety else None, tick_diag=args.tick_diag,
                 safety_filter=s1_evalopts.safety_desc(safety_mode(args)), checkpoint_safety=cc.get('safety', 'none'),
-                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'), layout=args.layout,
+                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'), layout=args.layout, mid_y=args.mid_y,
+                rq1_policy=targs.policy, research_dirty=os.environ.get('RQ1_RESEARCH_DIRTY'),
                 checkpoint_layout=cc.get('layout', 'canon'), altitude_lock=cc.get('altitude_lock'),
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                 research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),
@@ -158,9 +180,10 @@ def main():
         train_s1.shared_run.prepare_reference_imports(config)
         dev = 'cuda'
         no_look = torch.tensor([c == 'no_look' for c in conds], device=dev)
-        env = train_s1.build_env(targs, config, scenario, seeds=seeds, reset_on_done=False, no_look=no_look)
+        env = train_s1.build_env(targs, config, scenario, seeds=seeds, reset_on_done=False, no_look=no_look, mid_y=args.mid_y)
         assert env.obs_dim == ckpt['obs_dim'] and env.act_dim == ckpt['act_dim'], 'checkpoint / env mismatch'
         Policy, _ = train_s1.load_trainer(HERE / 'train.py', {}, None)
+        Policy = s1_sym.policy_class(Policy, targs.policy)
         pol = Policy(ckpt['obs_dim'], act_dim=ckpt['act_dim'], recurrent=cc.get('recurrent', True)).to(dev)
         pol.load_state_dict(ckpt['state'], strict=True)
         pol.eval()
@@ -207,9 +230,10 @@ def main():
                          state=env.state[i, 0, :13].tolist()) for i in bad[:20]]
             (args.output_dir / 'unfinished.json').write_text(json.dumps(dict(n=len(bad), first=dump), indent=1))
             raise RuntimeError(f'{len(bad)} episodes did not end; see unfinished.json')
-        traj = torch.stack(env.traj_log).cpu()            # (T, N, 7) per decision
+        traj = torch.stack(env.traj_log).cpu()            # (T, N, 9) per decision
         dec_dt = env.dt * 6
-        rows = sorted((dict(r, set=sets[r['env']], cond=conds[r['env']], junctions=junction_looks(traj, r['env'], dec_dt))
+        rows = sorted((dict(r, set=sets[r['env']], cond=conds[r['env']], junctions=junction_looks(traj, r['env'], dec_dt),
+                            **middle_pass(traj, r['env']))
                        for r in env.records), key=lambda r: r['env'])
         lo, hi = env._lows.cpu(), env._highs.cpu()
         xy = traj[..., None, :2]
@@ -217,7 +241,7 @@ def main():
         shelves = dict(shelf_top_m=float(hi[:, 2].max()), flight_ceiling_m=env.bounds[3],
                        decisions_with_xy_over_a_shelf=int(inside.sum()),
                        max_z_any=float(traj[..., 2][traj[..., 6] > 0].max()))
-        torch.save(dict(traj=traj, columns=['x', 'y', 'z', 'yaw', 'box0_y', 'box1_y', 'active'], seeds=seeds,
+        torch.save(dict(traj=traj, columns=['x', 'y', 'z', 'yaw', 'box0_y', 'box1_y', 'active', 'mid_x', 'mid_y'], seeds=seeds,
                         conds=conds), args.output_dir / 'trajectories.pt')
         assert [r['env'] for r in rows] == list(range(N)) and all(r['seed'] == seeds[r['env']] for r in rows)
         if args.vis_diag:

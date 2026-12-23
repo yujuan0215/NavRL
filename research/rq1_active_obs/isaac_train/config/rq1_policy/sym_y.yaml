@@ -1,0 +1,4 @@
+# Policy network (RQ1 7.23) sym_y: left-right symmetric policy (isaac_train/s1_sym.py). Same weights applied to the
+# observation and to its y-mirror; mean action and value averaged after mirroring back. Same parameter count as plain,
+# hidden state 2 x 256.
+name: sym_y

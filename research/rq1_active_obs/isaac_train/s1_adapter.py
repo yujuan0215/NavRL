@@ -16,6 +16,7 @@ from pathlib import Path
 import torch
 
 from s1_obs import DECISION_TICKS, pack_observation, wrap, yaw_of
+from s1_sym import policy_class
 from s1_action import PLANAR, expand_planar, altitude_lock_vz
 
 HERE = Path(__file__).resolve().parent
@@ -29,8 +30,8 @@ def load_policy(checkpoint, device):
 
     ckpt = torch.load(checkpoint, map_location=device, weights_only=False)
     cfg = ckpt['cfg']
-    policy = load_policy_class(HERE / 'train.py')(int(ckpt['obs_dim']), act_dim=int(ckpt['act_dim']),
-                                                  recurrent=cfg.get('recurrent', True)).to(device)
+    policy = policy_class(load_policy_class(HERE / 'train.py'), cfg.get('rq1_policy', 'plain'))(int(ckpt['obs_dim']), act_dim=int(ckpt['act_dim']),
+        recurrent=cfg.get('recurrent', True)).to(device)
     policy.load_state_dict(ckpt['state'], strict=True)
     policy.eval()
     return policy, ckpt

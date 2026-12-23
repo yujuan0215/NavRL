@@ -1,0 +1,7 @@
+# Box layout (RQ1 7.23) jitter (training only): each episode the middle box's (index mid_box) centre y is drawn uniformly
+# from mid_y_range with a CPU generator seeded with the episode seed + s1_env.JITTER_SEED_OFFSET (phase / frequency /
+# start / mirror draws unchanged). Every other box as canon.
+name: jitter
+mirror_prob: 0.0
+mid_box: 2
+mid_y_range: [-0.3, 0.3]

@@ -181,7 +181,8 @@ def main():
     ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
     cc = ckpt['cfg']
     targs = SimpleNamespace(action=cc['action'], obsheight=cc['obsheight'], num_envs=1, seed=0,
-                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'), layout='canon')
+                            output_dir=args.output_dir, speed=args.speed or cc.get('speed', 'k100'), layout='canon',
+                            policy=cc.get('rq1_policy', 'plain'))
     config, scenario = train_s1.compose(targs)
     from omegaconf import OmegaConf
     from isaacsim import SimulationApp
@@ -201,6 +202,7 @@ def main():
                 step_passes_target_yaw=cc['action'] == 'rq1_yaw' or cc['action'] in PLANAR, altitude_lock=cc.get('altitude_lock'),
                 alt_safety=__import__('s1_evalopts').alt_safety_desc() if args.alt_safety else None,
                 safety_filter=__import__('s1_evalopts').safety_desc(mode), checkpoint_safety=cc.get('safety', 'none'),
+                rq1_policy=targs.policy, research_dirty=os.environ.get('RQ1_RESEARCH_DIRTY'),
                 speed=targs.speed, speed_k=float(config.rq1_speed.k),
                 set_scenario_scaled=float(config.rq1_speed.k) != 1.0,
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'), research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),

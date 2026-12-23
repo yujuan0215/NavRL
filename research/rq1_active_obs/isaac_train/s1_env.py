@@ -34,7 +34,8 @@ scene, Hummingbird, terrain, shelf boxes and ray caster. Differences, all resear
   the command sent to Lee (altitude locked at 1.2 m). Yaw handling, reward terms on the yaw rate and the observation
   as rq1_yaw; the smoothness term uses the 3-dim action.
 * Box layout (group rq1_layout, 7.21; absent = canon): mirror negates every box centre's y; mix (training only)
-  mirrors each episode with probability 0.5 (CPU generator seeded with the episode seed + LAYOUT_SEED_OFFSET).
+  mirrors each episode with probability 0.5 (CPU generator seeded with the episode seed + LAYOUT_SEED_OFFSET); jitter
+  (7.23, training only) draws the middle box's centre y per episode (JITTER_SEED_OFFSET); mid_y (evaluation) fixes it.
   Per-env centres (box_center_env) feed the box motion, so collision, sensing, reward and the physical boxes agree.
   canon keeps the original code path (box_center_env None).
 * Lock diagnostics (`enable_lock_diag`, evaluation only; not in observation or reward): per-tick z range, ticks
@@ -79,6 +80,7 @@ class RewardCfg:
 RS_X0, RS_XSPAN, RS_YSPAN, RS_NEAR = -6.5, 11.5, 0.2, 0.8
 START_SEED_OFFSET = 3 * 10 ** 9     # start draw generator: CPU, seeded with episode seed + offset
 SPEED_SEED_OFFSET = 5 * 10 ** 9     # krand: per-episode k draw generator: CPU, seeded with episode seed + offset
+JITTER_SEED_OFFSET = 9 * 10 ** 9    # rq1_layout jitter: per-episode middle-box centre y generator: CPU, episode seed + offset
 LAYOUT_SEED_OFFSET = 7 * 10 ** 9    # rq1_layout mix: per-episode mirror draw generator: CPU, episode seed + offset
 CROSS_X = (-2.0, 2.0)               # lock diagnostics: detour |y| measured when crossing these x
 
@@ -123,8 +125,8 @@ class _ScenarioDraw:
 # ---------------------------------------------------------------------------------------------- environment
 class RQ1S1Env(WarehouseEnv):
     def __init__(self, cfg, config, scenario, *, seeds=None, seed_base=None, reset_on_done=True, no_look=False,
-                 reward=None):
-        """seeds: fixed list, one per env (evaluation, reset_on_done False; the torchrl env metaclass swallows an `auto_reset` keyword); seed_base: training seed stream."""
+                 reward=None, mid_y=None):
+        """seeds: fixed list, one per env (evaluation, reset_on_done False; the torchrl env metaclass swallows an `auto_reset` keyword); seed_base: training seed stream; mid_y: evaluation only, fixed middle-box centre y (canon layout)."""
         self.bench_config, self.mission_scenario = config, scenario
         self._geometry = box_geometry(config)
         self.planar = config.rq1_action.name in PLANAR
@@ -137,6 +139,12 @@ class RQ1S1Env(WarehouseEnv):
         self.layout = str(lay.name) if lay is not None else 'canon'
         self.mirror_prob = float(lay.mirror_prob) if lay is not None else 0.0
         assert self.layout != 'mix' or seeds is None, 'rq1_layout mix is training only'
+        rng_y = lay.get('mid_y_range') if lay is not None else None
+        self.mid_range = None if rng_y is None else tuple(float(v) for v in rng_y)      # rq1_layout jitter
+        self.mid_box = int(lay.get('mid_box', 2)) if lay is not None else 2
+        self.mid_y = None if mid_y is None else float(mid_y)
+        assert self.mid_range is None or seeds is None, 'rq1_layout jitter is training only'
+        assert self.mid_y is None or (seeds is not None and self.layout == 'canon'), 'mid_y: evaluation, canon layout only'
         self.dz_log = None          # list -> per-tick |z - lock z| (NaN once the episode is over), with lock_diag
         self.lock_diag = False      # enable_lock_diag(): evaluation-only anti-cheat diagnostics
         self.wmax = float(config.rq1_action.yaw_rate_max) if self.yaw_variant else 0.0
@@ -191,7 +199,9 @@ class RQ1S1Env(WarehouseEnv):
         self.ep_k = torch.full((N,), self.speed_k, device=dev)
         self.ep_mirror = z(N, dtype=torch.bool)
         self.layout_draws = []          # mirror / mix: mirrored flag of every episode begun (training log)
-        self.box_center_env = None if self.layout == 'canon' else self.box_center.expand(N, K, 3).clone()
+        self.mid_draws = []             # jitter: middle-box centre y of every episode begun (training log)
+        self.box_center_env = (None if self.layout == 'canon' and self.mid_y is None
+                               else self.box_center.expand(N, K, 3).clone())
         self.box_pos, self.box_vel = z(N, K, 3), z(N, K, 3)
         self._box_state = z(K, N, 13)
         self._box_state[..., 3] = 1.
@@ -280,6 +290,13 @@ class RQ1S1Env(WarehouseEnv):
                 self.box_center_env[i] = self.box_center
                 if m:
                     self.box_center_env[i, :, 1] = -self.box_center[:, 1]
+                if self.mid_range is not None:       # rq1_layout jitter
+                    u = float(torch.rand(1, generator=torch.Generator().manual_seed(int(seed) + JITTER_SEED_OFFSET)))
+                    y = self.mid_range[0] + (self.mid_range[1] - self.mid_range[0]) * u
+                    self.box_center_env[i, self.mid_box, 1] = y
+                    self.mid_draws.append(y)
+                elif self.mid_y is not None:         # evaluation: fixed middle-box centre y
+                    self.box_center_env[i, self.mid_box, 1] = self.mid_y
         n = len(ids)
         self.tick[ids] = 0
         self._move_boxes()                                       # the new episodes' boxes at t = 0
@@ -525,7 +542,8 @@ class RQ1S1Env(WarehouseEnv):
         acc['below'] += (mid & (zc < self.band[0])).float()
         if self.traj_log is not None:
             self.traj_log.append(torch.stack([end_pos[:, 0], end_pos[:, 1], zc, yaw, end_box[:, 0, 1], end_box[:, 1, 1],
-                                              (~idle).float()], -1).clone())
+                                              (~idle).float(), end_box[:, self.mid_box, 0],
+                                              end_box[:, self.mid_box, 1]], -1).clone())
         acc['max_z'] = torch.where(idle, acc['max_z'], torch.maximum(acc['max_z'], zc))
         acc['abs_yaw'] += torch.where(idle, 0., yaw.abs()); acc['n'] += (~idle).float()
 
@@ -565,6 +583,8 @@ class RQ1S1Env(WarehouseEnv):
                 box_index=cols['box_index'][j] if outcome == 'box' else None, k=ks[j]))
             if self.layout != 'canon':
                 self.records[-1].update(layout=self.layout, mirrored=bool(mir[j]))
+            if self.mid_range is not None or self.mid_y is not None:
+                self.records[-1].update(mid_y=float(self.box_center_env[slots[j], self.mid_box, 1]))
             if self.lock_diag:
                 self.records[-1].update(
                     zmin=acc['zmin'][j], zmax=acc['zmax'][j], over_ticks=int(acc['over'][j]),
@@ -588,4 +608,5 @@ class RQ1S1Env(WarehouseEnv):
                     max_episode_time_s=self.t_max, train_variant=self.train_variant, random_start=self.random_start,
                     speed=self.bench_config.rq1_speed.name, speed_k=self.speed_k, speed_random=self.speed_random,
                     altitude_lock=self.alt_lock, layout=self.layout, mirror_prob=self.mirror_prob,
+                    mid_y_range=self.mid_range, mid_y=self.mid_y,
                     layout_seed_offset=LAYOUT_SEED_OFFSET if self.layout == 'mix' else None)

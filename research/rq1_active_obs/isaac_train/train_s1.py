@@ -13,6 +13,8 @@ PPO hyperparameters are train.py's argparse defaults (lr 3e-4, gamma 0.99, lambd
 ent 0.01, 4 epochs, 4 minibatches), horizon 64; rq1_yaw / planar_yaw runs use head_unlock (100, 200).
 rq1_ppo lock (7.21): gamma 0.997, entropy coefficient schedule and logstd projection (s1_ppo); per-dimension action
 std logged in env_log.jsonl every iteration. rq1_layout (7.21): --layout canon | mirror | mix (+rq1_layout=...).
+7.23: --policy plain | sym_y (+rq1_policy=..., s1_sym.py; recorded as cfg['rq1_policy'], absent = plain) and
+--layout jitter (middle-box centre y drawn per episode).
 """
 import argparse
 import ast
@@ -62,8 +64,10 @@ def parse():
     p.add_argument('--ppo', choices=['const', 'anneal', 'lock'], default='const',
                    help='PPO schedule (rq1_ppo): anneal = lr and entropy coefficient fall linearly late in training; '
                         'lock = gamma 0.997, entropy schedule, logstd projection')
-    p.add_argument('--layout', choices=['canon', 'mirror', 'mix'], default='canon',
-                   help='box layout (rq1_layout): mirror = box centres y negated; mix = 50%% of episodes mirrored')
+    p.add_argument('--layout', choices=['canon', 'mirror', 'mix', 'jitter'], default='canon',
+                   help='box layout (rq1_layout): mirror = box centres y negated; mix = 50%% of episodes mirrored; '
+                        'jitter = middle-box centre y drawn per episode')
+    p.add_argument('--policy', choices=['plain', 'sym_y'], default='plain', help='policy network (rq1_policy)')
     p.add_argument('--safety', choices=['none', 'full'], default='none',
                    help='full: the s1_evalopts altitude + wall safety filter inside the training env (default none)')
     p.add_argument('--stop-zero-success-at', type=int, default=0,
@@ -91,7 +95,8 @@ def compose(args):
         config = hydra_compose(config_name='rq1_s1', overrides=[
             'scenario=warehouse_single', f'rq1_action={args.action}', f'rq1_obsheight={args.obsheight}',
             f"rq1_train={getattr(args, 'train', 'base')}", f"rq1_speed={getattr(args, 'speed', None) or 'k100'}",
-            f"rq1_ppo={getattr(args, 'ppo', None) or 'const'}", f"+rq1_layout={getattr(args, 'layout', None) or 'canon'}"])
+            f"rq1_ppo={getattr(args, 'ppo', None) or 'const'}", f"+rq1_layout={getattr(args, 'layout', None) or 'canon'}",
+            f"+rq1_policy={getattr(args, 'policy', None) or 'plain'}"])
     OmegaConf.set_struct(config, True)
     OmegaConf.set_struct(config.method, False)
     scenario = resolve(config)            # shared check: canonical scenario geometry and trajectories
@@ -191,7 +196,12 @@ class VecEnv:
         if self.env.speed_random:
             kd, self.env.speed_draws = self.env.speed_draws, []
             rec.update(speed_hi=self.env.speed_hi, k_drawn=len(kd), k_mean=mean(kd), k_max=max(kd) if kd else None)
-        if self.env.box_center_env is not None:        # rq1_layout mirror / mix: layouts drawn, success per layout
+        if self.env.mid_range is not None:             # rq1_layout jitter: middle-box centre y drawn, success by y
+            md, self.env.mid_draws = self.env.mid_draws, []
+            rec.update(mid_y_drawn=len(md), mid_y_mean=mean(md), mid_y_min=min(md) if md else None, mid_y_max=max(md) if md else None)
+            for key, lo, hi in (('neg', -9, -.1), ('mid', -.1, .1), ('pos', .1, 9)):
+                rec[f'succ_midy_{key}'] = mean([r['outcome'] == 'success' for r in recs if lo <= r['mid_y'] < hi])
+        elif self.env.box_center_env is not None:      # rq1_layout mirror / mix: layouts drawn, success per layout
             ld, self.env.layout_draws = self.env.layout_draws, []
             sub = lambda m: [r['outcome'] == 'success' for r in recs if r['mirrored'] == m]
             rec.update(layout_drawn=len(ld), mirror_frac=mean(ld), succ_canon=mean(sub(False)), succ_mirror=mean(sub(True)))
@@ -220,6 +230,7 @@ def cond_name(args):
             + ('_safe' if getattr(args, 'safety', 'none') == 'full' else '')
             + ('' if (getattr(args, 'speed', None) or 'k100') == 'k100' else f'_{args.speed}')
             + ('' if (getattr(args, 'ppo', None) or 'const') == 'const' else f'_{args.ppo}')
+            + ('' if (getattr(args, 'policy', None) or 'plain') == 'plain' else '_sym')
             + ('' if layout == 'canon' else f'_{layout}'))
 
 
@@ -248,7 +259,8 @@ def checkpoint_cfg(env, args):
                 train=d['train_variant'], random_start=d['random_start'], safety=getattr(args, 'safety', 'none'), speed=d['speed'], speed_k=d['speed_k'],
                 speed_random=d['speed_random'], ppo=getattr(args, 'ppo', 'const'),
                 head_unlock=list(HEAD_UNLOCK) if env.yaw_variant else None,
-                altitude_lock=d['altitude_lock'], layout=d['layout'], mirror_prob=d['mirror_prob'])
+                altitude_lock=d['altitude_lock'], layout=d['layout'], mirror_prob=d['mirror_prob'],
+                rq1_policy=getattr(args, 'policy', None) or 'plain', mid_y_range=d['mid_y_range'])
 
 
 def train_args(args, out):
@@ -471,7 +483,10 @@ def train_mode(args, config, scenario):
     vec = VecEnv(env, run_dir / 'env_log.jsonl', args.horizon, deadline=deadline,
                  stop_zero_success_at=args.stop_zero_success_at)
     conds = {cond: checkpoint_cfg(env, args)}
-    _, train = load_trainer(HERE / 'train.py', conds, lambda *a_, **k_: vec)
+    base_policy, train = load_trainer(HERE / 'train.py', conds, lambda *a_, **k_: vec)
+    if args.policy != 'plain':              # rq1_policy: train() looks its Policy up in these globals
+        import s1_sym
+        train.__globals__['Policy'] = s1_sym.policy_class(base_policy, str(config.rq1_policy.name))
     targs = train_args(args, args.output_dir)
     pc = config.rq1_ppo
     adam = torch.optim.Adam
@@ -553,7 +568,7 @@ def main():
     OmegaConf.save(config, args.output_dir / 'benchmark.yaml', resolve=True)
     provenance = dict(label=args.label, argv=sys.argv, mode=args.mode, action=args.action, obsheight=args.obsheight,
                       train=args.train, stop_zero_success_at=args.stop_zero_success_at, safety=args.safety,
-                      speed=args.speed, ppo=args.ppo, layout=args.layout,
+                      speed=args.speed, ppo=args.ppo, layout=args.layout, policy=args.policy,
                       num_envs=args.num_envs, seed=args.seed,
                       shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
                       research_commit=os.environ.get('RQ1_RESEARCH_COMMIT'),

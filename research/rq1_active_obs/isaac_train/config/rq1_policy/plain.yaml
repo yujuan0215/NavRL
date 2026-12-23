@@ -1,0 +1,3 @@
+# Policy network (RQ1 7.23) plain: train.py's Policy, original code path. Composed with +rq1_policy=<name> (a new
+# group; rq1_s1.yaml is not edited). Absent (older checkpoints / configs) = plain.
+name: plain
