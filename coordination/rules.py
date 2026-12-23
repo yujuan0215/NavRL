@@ -20,7 +20,7 @@ import math
 
 import numpy as np
 
-SAME_RULE = ('none', 'position', 'trajectory', 'gru', 'cv', 'belief_transformer')
+SAME_RULE = ('none', 'position', 'trajectory', 'gru', 'cv', 'trajectory_gru', 'belief_transformer')
 LEGACY = ('legacy_nearest', 'legacy_position', 'legacy_trajectory')
 MODES = SAME_RULE + LEGACY
 
@@ -598,7 +598,7 @@ class DecisionCore:
                  predictor=None, plan=None, schedule=None, map_prior=None):
         if mode not in MODES:
             raise ValueError(f'coordination.mode must be one of {MODES}')
-        if mode in ('gru', 'belief_transformer') and predictor is None:
+        if mode in ('gru', 'trajectory_gru', 'belief_transformer') and predictor is None:
             raise ValueError(f'{mode} mode requires a loaded predictor')
         self.mode = mode
         self.jobs = np.asarray(stations_xy, float)
@@ -626,6 +626,7 @@ class DecisionCore:
         self.switches = self.replans = self.maintains = self.waits = self.predicted_conflicts = 0
         self.selections = []
         self.forecasts = {}
+        self.forecast_calls = self.forecast_tracks = 0
         self.belief_intent_probs = None
         self.last_belief_decision_note = None
         # Zero-communication opening convention (see team_plan). 'none' keeps
@@ -667,7 +668,8 @@ class DecisionCore:
         # print("Base position:", self.base)
         # print("done:", done)
         # print("==================================\n")
-        home = self.router.return_distance(position, self.base)
+        home = (self.router.return_distance(position, self.base)
+                if self.router is not None else self.distance(position, self.base))
         due = t + home / self.p['return_speed_mps'] + self.p['return_margin_s'] >= self.p['deadline_s']
         if (due or done.all()) and self.return_triggered_at is None:
             self.return_triggered_at = t
@@ -775,8 +777,11 @@ class DecisionCore:
     def _belief_forecast(self, t, position, histories, done):
         tracks = getattr(self.predictor, 'latest_tracks', None)
         result = self.predictor(t, position, histories, done, tracks=tracks)
-        self.belief_intent_probs = result.get('intent_probs')
-        return result.get('forecasts', {})
+        self.belief_intent_probs = result.get('intent_probs') if self.p.get('use_intent', True) else None
+        forecasts = result.get('forecasts', {})
+        self.forecast_calls += 1
+        self.forecast_tracks += len(forecasts)
+        return forecasts
 
     def _eligible(self, t, position, available):
         own = set(self.route)
@@ -836,9 +841,9 @@ class DecisionCore:
                 return None
         if self.mode in LEGACY:
             return self._choose_legacy(t, position, histories, available)
-        return self._choose_same_rule(t, position, histories, available)
+        return self._choose_same_rule(t, position, histories, available, done)
 
-    def _choose_same_rule(self, t, position, histories, available):
+    def _choose_same_rule(self, t, position, histories, available, done):
         if t < self.wait_until:
             self.waits += 1
             return self.target  # legacy wait keeps flying to the current target
@@ -850,7 +855,8 @@ class DecisionCore:
         forecasts = (
             self._forecast(t, histories)
             if self.mode in ('gru', 'cv')
-            else ({} if self.mode != 'belief_transformer' else self._belief_forecast(t, position, histories, done))
+            else (self._belief_forecast(t, position, histories, done)
+                  if self.mode in ('trajectory_gru', 'belief_transformer') else {})
         )
         self.forecasts = forecasts
         conflict = self._scores(position, available, histories, forecasts)
@@ -879,7 +885,8 @@ class DecisionCore:
             elif strong and clearly_better:
                 job = self.jobs[self.target]
                 my_d = float(np.linalg.norm(np.asarray(position[:2]) - job))
-                if self.mode in ('gru', 'cv'):
+                if self.mode in ('gru', 'cv', 'trajectory_gru') or (
+                        self.mode == 'belief_transformer' and not self.p.get('use_intent', True)):
                     closer = any(np.linalg.norm(f[min(2, len(f) - 1)] - job) + 0.5 < my_d
                                  for f in forecasts.values())
                 else:

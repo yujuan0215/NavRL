@@ -73,7 +73,7 @@ class Task3TrajectoryGRU(nn.Module):
 
 
 def load_task3_checkpoint(path, device):
-    checkpoint = torch.load(path, map_location=device, weights_only=False)
+    checkpoint = torch.load(path, map_location=device, weights_only=True)
     if checkpoint.get("format") != MODEL_FORMAT:
         raise ValueError(
             f"unsupported Task 3 checkpoint format: {checkpoint.get('format')!r}"

@@ -50,7 +50,7 @@ DEFAULTS = dict(
     local_improvement='off',            # off | task_reassignment; requires occupancy plan
     local_improvement_lambda_s=10.0,    # allowed values: 0, 5, 10, 20
     local_improvement_max_iterations=20,
-    checkpoint=None, checkpoint_sha256=None, device='cpu',
+    checkpoint=None, checkpoint_sha256=None, device='cpu', use_intent=True,
     log_dir=None,
 )
 CHOICES = dict(distance=('legacy_grid_manhattan', 'euclidean', 'nominal_astar'),
@@ -75,6 +75,8 @@ def _settings(config):
     p = {**DEFAULTS, **given}
     if p['mode'] not in MODES:
         raise ValueError(f'coordination.mode must be one of {MODES}')
+    if type(p['use_intent']) is not bool:
+        raise ValueError('coordination.use_intent must be boolean')
     for key, allowed in CHOICES.items():
         if p[key] not in allowed:
             raise ValueError(f'coordination.{key} must be one of {allowed}')
@@ -83,6 +85,8 @@ def _settings(config):
         p[key] = float(p[key])
         if not math.isfinite(p[key]) or p[key] <= 0:
             raise ValueError(f'coordination.{key} must be finite and positive')
+    if p['mode'] in ('trajectory_gru', 'belief_transformer') and p['sample_period_s'] != DT:
+        raise ValueError('trained prediction models use a 0.25 s observation interval')
     for key in ('hold_s', 'margin', 'conflict_cost', 'strong_threshold', 'wait_s',
                 'conflict_radius', 'return_margin_s', 'gate_growth_mps', 'partition_penalty_s',
                 'takeover_margin_s', 'overdue_s', 'pre_arrival_s', 'linger_s',
@@ -130,6 +134,50 @@ class GRUPredictor:
     def __call__(self, positions, times):
         from .legacy_world_model import predict_absolute
         return predict_absolute(self.model, positions, times, self.device)
+
+
+def _track_history(tracks, t, h, p):
+    """Build the 0.25 s observation grid used by both trained predictors."""
+    history = np.zeros((1, p, h, 6), dtype=np.float32)
+    valid = np.zeros((1, p, h), dtype=bool)
+    visible = np.zeros((1, p), dtype=bool)
+    active = [tr for tr in (tracks or {}).values() if tr.input_history]
+    active.sort(key=lambda tr: (abs(t - tr.last_seen) > 1e-8,
+                               -tr.input_history[-1][0], tr.identity))
+    requested = t - np.arange(h - 1, -1, -1) * DT
+    ids = []
+    for slot, tr in enumerate(active[:p]):
+        ids.append(tr.identity)
+        visible[0, slot] = abs(t - tr.last_seen) <= 1e-8
+        samples = list(tr.input_history)
+        times = np.asarray([sample[0] for sample in samples])
+        for j, time in enumerate(requested):
+            nearest = int(np.argmin(np.abs(times - time)))
+            if abs(times[nearest] - time) <= 0.03:
+                _, pos, vel = samples[nearest]
+                history[0, slot, j] = np.concatenate((pos, vel))
+                valid[0, slot, j] = True
+    return history, visible, valid, ids
+
+
+class TrajectoryGRUPredictor:
+    """Task 3 GRU with the same forecast interface as the belief Transformer."""
+
+    def __init__(self, checkpoint_path, device):
+        from .gru_inference import Task3InferenceAdapter
+        self.adapter = Task3InferenceAdapter(checkpoint_path, device)
+        if self.adapter.dt != DT or self.adapter.horizon != 8:
+            raise ValueError('the GRU checkpoint must use eight 0.25 s predictions')
+
+    def __call__(self, t, position, histories, done, tracks=None):
+        model = self.adapter.model
+        history, visible, valid, ids = _track_history(
+            tracks, t, model.history_length, model.peer_capacity)
+        result = self.adapter.predict(history, visible, valid)
+        mask = result['prediction_mask'][0].cpu().numpy()
+        xyz = result['predicted_peer_positions'][0].cpu().numpy()
+        forecasts = {identity: xyz[slot, :, :2] for slot, identity in enumerate(ids) if mask[slot]}
+        return {'forecasts': forecasts, 'intent_probs': None}
 
 
 class BeliefTransformerPredictor:
@@ -191,20 +239,8 @@ class BeliefTransformerPredictor:
         peer_arr = np.zeros((1, p, h, 6), dtype=np.float32)
         peer_valid = np.zeros((1, p, h), dtype=bool)
         peer_vis = np.zeros((1, p), dtype=bool)
-        if tracks:
-            active_tracks = [
-                tr for tr in tracks.values()
-                if getattr(tr, 'input_history', None) and (t - tr.last_seen <= 3.0 + 1e-9)
-            ]
-            active_tracks.sort(key=lambda tr: (-tr.last_seen, tr.identity))
-            for slot_idx, tr in enumerate(active_tracks[:p]):
-                pts = list(tr.input_history)[-h:]
-                peer_vis[0, slot_idx] = abs(t - tr.last_seen) <= 0.3
-                for idx, (_, pos3, vel3) in enumerate(pts):
-                    pos_idx = h - len(pts) + idx
-                    peer_arr[0, slot_idx, pos_idx, :3] = pos3
-                    peer_arr[0, slot_idx, pos_idx, 3:] = vel3
-                    peer_valid[0, slot_idx, pos_idx] = True
+        if tracks is not None:
+            peer_arr, peer_vis, peer_valid, _ = _track_history(tracks, t, h, p)
         else:
             for slot_idx, (_, hist) in enumerate(list(histories.items())[:p]):
                 if not hist:
@@ -265,9 +301,20 @@ class CoordinationAllocator:
             if not self.p['checkpoint']:
                 raise ValueError('belief_transformer mode requires coordination.checkpoint')
             self.predictor = BeliefTransformerPredictor(self.p['checkpoint'], self.p['device'])
+        elif self.p['mode'] == 'trajectory_gru':
+            if not self.p['checkpoint']:
+                raise ValueError('trajectory_gru mode requires coordination.checkpoint')
+            self.predictor = TrajectoryGRUPredictor(self.p['checkpoint'], self.p['device'])
+        if self.p['mode'] in ('trajectory_gru', 'belief_transformer'):
+            from .checkpoint import sha256
+            self.checkpoint_sha256 = sha256(Path(self.p['checkpoint']))
+            if self.p['checkpoint_sha256'] and self.checkpoint_sha256 != self.p['checkpoint_sha256']:
+                raise ValueError('coordination checkpoint SHA256 differs from the requested hash')
         self.reset(seed=0, map_prior=None)
 
     def reset(self, *, seed, map_prior=None):
+        if isinstance(self.predictor, BeliefTransformerPredictor):
+            self.predictor.ego_history.clear()
         self.map_prior = map_prior
         self.seed = int(seed)
         self.calls = 0
@@ -301,6 +348,8 @@ class CoordinationAllocator:
         result = dict(
             uav_id=self.identity, mode=self.p['mode'], switches=c.switches, replans=c.replans,
             maintains=c.maintains, waits=c.waits, predicted_conflicts=c.predicted_conflicts,
+            forecast_calls=c.forecast_calls, forecast_tracks=c.forecast_tracks,
+            checkpoint_sha256=self.checkpoint_sha256,
             selections=[(t, self.station_ids[k]) for t, k in c.selections],
             early_return_due_s=c.return_triggered_at, tracks_created=self.tracker.next_id,
             opening=self.p['opening'],
@@ -394,6 +443,7 @@ class CoordinationAllocator:
                 self.next_sample += self.p['sample_period_s']
             if self.p['mode'] == 'belief_transformer' and self.predictor is not None:
                 self.predictor.push_ego(ego)
+            if self.p['mode'] in ('trajectory_gru', 'belief_transformer'):
                 self.predictor.latest_tracks = self.tracker.tracks
             histories = self.tracker.sample(t)
             done = [s.completed for s in view.stations]

@@ -163,7 +163,7 @@ class Task4BeliefTransformer(nn.Module):
 
 
 def load_task4_checkpoint(path, device):
-    checkpoint = torch.load(path, map_location=device, weights_only=False)
+    checkpoint = torch.load(path, map_location=device, weights_only=True)
     if checkpoint.get("format") != TASK4_MODEL_FORMAT:
         raise ValueError(
             f"unsupported Task 4 checkpoint format: {checkpoint.get('format')!r}"
