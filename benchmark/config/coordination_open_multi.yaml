@@ -1,0 +1,39 @@
+# Coordination-group experiment config: world-model-coord-v1 allocator on open_multi.
+# Same groups as benchmark.yaml except scenario. run.py composes only
+# benchmark.yaml, so select this file through coordination/launch.py, which
+# turns the differences into run.py --override arguments.
+defaults:
+  - sensor: reference
+  - scenario: coordination_open_multi
+  - simulation: reference
+  - limits: reference
+  - rule: reference
+  - evaluation: reference
+  - information: reference
+  - _self_
+
+protocol: canonical
+
+experiment:
+  preset: open_multi                       # run.py --scenario value this variant extends
+  allocator: coordination.allocator:create
+
+method:
+  speed: 0.6                               # examples.benchmark_controller (rule navigation)
+  coordination:
+    mode: gru                              # none|position|trajectory|gru|cv|legacy_nearest|legacy_position|legacy_trajectory
+    frequency_hz: ${simulation.frequency}
+    deadline_s: ${scenario.max_episode_time_s}
+    distance: legacy_grid_manhattan
+    stale_forecast: truncate
+    early_return: log_only                 # pending decision; shared allocator cannot send a UAV home
+    opening: none                          # none|assignment|partition (zero-communication team plan)
+    partition_penalty_s: 20.0
+    team_size: ${scenario.num_controlled_uavs}
+    plan_speed_mps: ${method.speed}        # commanded speed; the nominal plan times then match execution
+    takeover: schedule                     # partition: schedule|any
+    takeover_margin_s: 5.0
+    overdue_s: 15.0
+    checkpoint: /workspace/xinti-world-model-coord-v1/runs/mvp/model/world_model.pt
+    checkpoint_sha256: b24dbca9f51086c3f7960191dcdb4485f19a5521a81da11f58c9e3e62c959577
+    device: cpu

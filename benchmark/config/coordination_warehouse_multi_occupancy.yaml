@@ -1,0 +1,15 @@
+# Warehouse-multi two-pass occupancy schedule (P10) with nominal A* polyline checks.
+defaults:
+  - coordination_warehouse_multi
+  - _self_
+
+method:
+  coordination:
+    occupancy_mode: plan
+    local_improvement: "off"
+    local_improvement_lambda_s: 10.0
+    local_improvement_max_iterations: 20
+    clearance_m: 0.8
+    pre_arrival_s: 1.0
+    linger_s: 2.0
+    occupancy_penalty_s: 10.0

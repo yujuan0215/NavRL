@@ -1,0 +1,10 @@
+# Research-only Task Reassignment local improvement; canonical config unchanged.
+defaults:
+  - coordination_open_multi_occupancy
+  - _self_
+
+method:
+  coordination:
+    local_improvement: task_reassignment
+    local_improvement_lambda_s: 10.0
+    local_improvement_max_iterations: 20
