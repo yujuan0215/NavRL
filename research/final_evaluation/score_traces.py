@@ -107,23 +107,34 @@ def run(traces, gru_path, trans_path, output, device='cpu', batch_size=256):
     if gru.horizon != transformer.prediction_horizon or gru.dt != config['dt_s']:
         raise ValueError('prediction horizons or sampling intervals differ')
     episodes = []
+    skipped = []
     for path in paths:
         windows = _aligned_windows(path, config)
         if windows is not None:
             episodes.append(_score_episode(*windows, gru, transformer, checkpoint, device, batch_size))
-    if not episodes:
-        raise ValueError('no full prediction windows in the supplied benchmark traces')
+        else:
+            skipped.append(str(path))
+    if not paths:
+        raise ValueError('no benchmark traces found')
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
-    paired = {key: np.concatenate([episode[key] for episode in episodes]) for key in episodes[0]}
-    npz = output / 'paired_predictions.npz'
-    np.savez_compressed(npz, **paired)
-    report = evaluate_file(npz)
+    if episodes:
+        paired = {key: np.concatenate([episode[key] for episode in episodes]) for key in episodes[0]}
+        npz = output / 'paired_predictions.npz'
+        np.savez_compressed(npz, **paired)
+        report = evaluate_file(npz)
+        report['status'] = 'scored'
+    else:
+        # A collision or another terminal outcome can end an episode before
+        # its first complete history/horizon window. Preserve that result
+        # without manufacturing prediction errors or blocking mission scoring.
+        report = {'status': 'no_full_prediction_windows', 'overall': None, 'per_seed': {}}
     report['gru_checkpoint'] = str(Path(gru_path).resolve())
     report['transformer_checkpoint'] = str(Path(trans_path).resolve())
     report['gru_sha256'] = sha256(gru_path)
     report['transformer_sha256'] = sha256(trans_path)
     report['traces'] = [str(path) for path in paths]
+    report['traces_without_full_windows'] = skipped
     (output / 'paired_metrics.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
     return report
 
@@ -137,8 +148,8 @@ def main():
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--batch-size', type=int, default=256)
     args = parser.parse_args()
-    print(json.dumps(run(args.traces, args.gru, args.transformer, args.output,
-                         args.device, args.batch_size)['overall'], indent=2))
+    report = run(args.traces, args.gru, args.transformer, args.output, args.device, args.batch_size)
+    print(json.dumps({'status': report['status'], 'overall': report['overall']}, indent=2))
 
 
 if __name__ == '__main__':

@@ -273,6 +273,33 @@ class RunnerContractTest(unittest.TestCase):
         torch.testing.assert_close(velocity[..., 0], torch.full((1, 4), cfg.limits.horizontal))
         torch.testing.assert_close(velocity[..., 2], torch.full((1, 4), cfg.limits.vertical))
         self.assertEqual(env.step.call_args.args[0]['agents', 'action'].shape, (1, 4, 4))
+        self.assertNotIn('target_yaw', flight.call_args.kwargs)
+
+    def test_independent_yaw_dispatch(self):
+        cfg = config('open_multi')
+        scenario = resolve(cfg)
+        positions = torch.tensor(scenario.bases)
+        ego = torch.zeros(1, 4, 13)
+        ego[0, :, :3] = positions
+        initial_yaws = torch.tensor([0., 0., .5, -.4])
+        ego[0, :, 3] = (initial_yaws / 2).cos()
+        ego[0, :, 6] = (initial_yaws / 2).sin()
+        initial = TensorDict({'agents': {'observation': {'ego': ego}},
+                              'done': torch.tensor([[False]])}, (1,))
+        final = TensorDict({'done': torch.tensor([[True]]), 'truncated': torch.tensor([[False]])}, (1,))
+        env = SimpleNamespace(scenario=scenario, mission=None, safety=Safety(),
+                              previous_pose=positions, path_m=torch.zeros(4), batch_size=(1,), dt=1/62,
+                              device='cpu', step=Mock(return_value={'next': final}))
+        controllers = [Mock(return_value={'velocity': torch.zeros(3), 'target_yaw': angle})
+                       for angle in (.2, -.3)] + [Mock(return_value=torch.zeros(3)), Mock()]
+        allocators = [Mock(return_value=station) for station in ('S01', 'S02', 'S03', None)]
+        flight = Mock(return_value=torch.zeros(1, 4, 4))
+        args = SimpleNamespace(method='test:local', allocator='test:allocate', mode='smoke')
+        with patch('mission_runner._factory', side_effect=controllers + allocators):
+            _episode(args, cfg, env, flight, None, {'seed': 10000}, initial)
+        torch.testing.assert_close(flight.call_args.kwargs['target_yaw'],
+                                   torch.tensor([[[.2], [-.3], [.5], [-.4]]]))
+        controllers[3].assert_not_called()
 
     def test_return_and_reassign_with_map_prior(self):
         cfg = apply_overrides(config('warehouse_multi'), ['information.map_prior=true'])

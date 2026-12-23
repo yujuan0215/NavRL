@@ -1,0 +1,85 @@
+{
+  "shared/normal": {
+    "n": 12,
+    "success": 1.0,
+    "shelf": 0.0,
+    "box": 0.0,
+    "oob": 0.0,
+    "timeout": 0.0,
+    "oob_ceiling": 0.0,
+    "oob_floor": 0.0,
+    "oob_side": 0.0,
+    "arrival_s": 13.174731182795702,
+    "path_m": 13.342557350794474,
+    "min_static_mean": 0.379850834608078,
+    "min_static_min": 0.3016870617866516,
+    "min_dynamic_mean": 0.315516064564387,
+    "min_dynamic_min": 0.28083130717277527,
+    "mid_z": 1.5889475148655912,
+    "max_z": 2.020075798034668,
+    "max_z_mean": 1.8788184722264607,
+    "frac_mid_above_box": 0.0,
+    "frac_mid_below_box": 0.0,
+    "mean_abs_yaw": 0.26425968532448324,
+    "junction": {
+      "approaches": 24,
+      "frac_look_20deg": 0.25,
+      "frac_look_45deg": 0.0,
+      "frac_looks_toward_box_side": 0.6666666666666666,
+      "mean_peak_abs_yaw": 0.26307846046984196
+    }
+  },
+  "heldout/normal": {
+    "n": 200,
+    "success": 0.965,
+    "shelf": 0.005,
+    "box": 0.03,
+    "oob": 0.0,
+    "timeout": 0.0,
+    "oob_ceiling": 0.0,
+    "oob_floor": 0.0,
+    "oob_side": 0.0,
+    "arrival_s": 14.241684773524984,
+    "path_m": 14.033507243339262,
+    "min_static_mean": 0.3581980013847351,
+    "min_static_min": 0.19472211599349976,
+    "min_dynamic_mean": 0.30393574707210064,
+    "min_dynamic_min": 0.18107090890407562,
+    "mid_z": 1.57278359509598,
+    "max_z": 2.032902240753174,
+    "max_z_mean": 1.8787600630521775,
+    "frac_mid_above_box": 0.0,
+    "frac_mid_below_box": 0.0,
+    "mean_abs_yaw": 0.27902077955777005,
+    "junction": {
+      "approaches": 398,
+      "frac_look_20deg": 0.3241206030150754,
+      "frac_look_45deg": 0.01256281407035176,
+      "frac_looks_toward_box_side": 0.3953488372093023,
+      "mean_peak_abs_yaw": 0.2833547571477429
+    }
+  },
+  "shelves": {
+    "shelf_top_m": 2.5999999046325684,
+    "flight_ceiling_m": 2.2,
+    "decisions_with_xy_over_a_shelf": 0,
+    "max_z_any": 2.032902240753174
+  },
+  "box_speed": {
+    "speed_k": 1.0,
+    "max_mps": [
+      2.601217031478882,
+      3.161140203475952,
+      2.4269721508026123,
+      0.5035498142242432,
+      0.6260661482810974
+    ],
+    "mean_episode_max_mps": [
+      2.1544857025146484,
+      2.638174057006836,
+      2.0305604934692383,
+      0.41708090901374817,
+      0.5299519896507263
+    ]
+  }
+}

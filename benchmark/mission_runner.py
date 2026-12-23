@@ -59,8 +59,11 @@ def _reset_episode(env, episode):
     return td
 
 
-def _step(env, flight, ego, velocities):
-    motors = flight(ego, target_vel=velocities)
+def _step(env, flight, ego, velocities, target_yaw=None):
+    if target_yaw is None:
+        motors = flight(ego, target_vel=velocities)
+    else:
+        motors = flight(ego, target_vel=velocities, target_yaw=target_yaw)
     return env.step(TensorDict({'agents': {'action': motors}}, env.batch_size))['next']
 
 
@@ -106,12 +109,14 @@ def _episode(args, config, env, flight_controller, policy, episode, td, *, axes=
     step = 0
     while not bool(td['done'].item()) and (args.mode != 'smoke' or step < 64):
         actions = []
+        yaw_targets = []
         readings = td['agents', 'observation'][0]
         stations = env.mission.stations if env.mission else stations_for(scenario)
         all_complete = all(s.completed for s in stations)
         station_positions = {station.station_id: station.position for station in stations}
         for i, base in enumerate(scenario.bases):
             obs = {key: value[i].clone() for key, value in readings.items()}
+            target_yaw = None
             if axes:
                 obs.update({key: axis.clone() for key, axis in axes.items()})
             if all_complete and scenario.return_to_base:
@@ -134,14 +139,33 @@ def _episode(args, config, env, flight_controller, policy, episode, td, *, axes=
             else:
                 obs['goal'] = obs['ego'].new_tensor(routes[i].goal(positions[i], destination))
                 controller = controllers[i] if controllers else None
-                action = torch.as_tensor(_controller_action(controller, policy, config.sensor, obs),
-                                         device=env.device, dtype=torch.float32)
+                result = _controller_action(controller, policy, config.sensor, obs)
+                if isinstance(result, dict):
+                    if set(result) != {'velocity', 'target_yaw'}:
+                        raise ValueError('yaw-capable controller must return velocity and target_yaw')
+                    target_yaw = torch.as_tensor(result['target_yaw'], device=env.device, dtype=torch.float32)
+                    if target_yaw.numel() != 1 or not target_yaw.isfinite().all():
+                        raise ValueError('local controller must return a finite scalar heading in radians')
+                    result = result['velocity']
+                action = torch.as_tensor(result, device=env.device, dtype=torch.float32)
                 if action.numel() != 3 or not action.isfinite().all():
                     raise ValueError('local controller must return three finite velocity components')
                 action = action.reshape(3)
             actions.append(action)
+            yaw_targets.append(target_yaw)
         velocities = limit_velocity(torch.stack(actions), config.limits.horizontal, config.limits.vertical)
-        td = _step(env, flight_controller, readings['ego'][None], velocities[None])
+        if any(target is not None for target in yaw_targets):
+            # An idle UAV, or a controller with the velocity-only interface,
+            # keeps its measured heading while other UAVs steer independently.
+            w, x, y, z = readings['ego'][:, 3:7].unbind(-1)
+            targets = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y.square() + z.square()))
+            for i, target in enumerate(yaw_targets):
+                if target is not None:
+                    targets[i] = target.reshape(())
+            td = _step(env, flight_controller, readings['ego'][None], velocities[None],
+                       target_yaw=targets[None, :, None])
+        else:
+            td = _step(env, flight_controller, readings['ego'][None], velocities[None])
         positions = env.previous_pose.tolist()
         if separation is not None:
             separation = min(separation, minimum_separation(positions))

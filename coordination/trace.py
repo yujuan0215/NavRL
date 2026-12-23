@@ -157,7 +157,7 @@ class Recorder:
             return np.concatenate([pose, np.tile([1., 0, 0, 0], (self.n, 1)), np.zeros((self.n, 6))], 1)
         return _np(state)[0, :, :13]
 
-    def before_step(self, velocities):
+    def before_step(self, velocities, target_yaw=None):
         if self.rows is None or 'agents' not in self.td.keys():
             return
         obs = self.td['agents', 'observation']
@@ -207,6 +207,8 @@ class Recorder:
                                   & self.pending_history_valid),
             sensor_origin_world=sensor_origin,
             command=_np(velocities).reshape(self.n, 3).astype(np.float32),
+            target_yaw_rad=(np.full(self.n, np.nan, dtype=np.float32) if target_yaw is None
+                            else _np(target_yaw).reshape(self.n).astype(np.float32)),
             selection=np.asarray(self.pending, np.int8),
             outer_assignment_station=np.asarray(self.pending, np.int16),
             outer_assignment_valid=np.asarray(self.pending) >= 0,
@@ -317,6 +319,7 @@ class Recorder:
                                 sensor_origin_world='LiDAR origin world XYZ, from RayCaster data.pos_w',
                                 slot_uav='0-based controlled UAV behind each valid slot, label only; -1 none',
                                 command='commanded world velocity after shared clamp',
+                                target_yaw_rad='per-UAV heading target in radians, NaN for velocity-only ticks',
                                 selection='allocator return: station index, -1 None, -2 not called',
                                 outer_assignment_station='Runner-facing station index; -1 None, -2 not called',
                                 internal_intent_station='new DecisionCore decision only; -1 no station, -2 no new decision/not called',
@@ -349,9 +352,10 @@ def install(directory):
             recorder.allocators.append(instance)
         return instance
 
-    def _step(env, flight, ego, velocities):
-        recorder.before_step(velocities)
-        td = original_step(env, flight, ego, velocities)
+    def _step(env, flight, ego, velocities, target_yaw=None):
+        recorder.before_step(velocities, target_yaw)
+        td = (original_step(env, flight, ego, velocities) if target_yaw is None
+              else original_step(env, flight, ego, velocities, target_yaw=target_yaw))
         recorder.after_step(td)
         return td
 
