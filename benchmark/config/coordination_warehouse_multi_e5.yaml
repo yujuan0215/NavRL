@@ -1,0 +1,18 @@
+# E5 closed-loop arms (xinti 2026-12-23). Research-only; canonical configs unchanged.
+# Base: coordination_warehouse_multi_occupancy_local. Adds the E5 keys (all defaults reproduce the base exactly).
+defaults:
+  - coordination_warehouse_multi_occupancy_local
+  - _self_
+
+method:
+  coordination:
+    occupancy_mode: plan
+    local_improvement: task_reassignment
+    contention_gain: 2.0
+    yield_gate: "off"
+    yield_margin_s: 1.0
+    yield_threshold: 0.5
+    yield_block_s: 4.0
+    gate_clearance_m: 0.9
+    gate_max_hold_s: 6.0
+    gate_cooldown_s: 3.0

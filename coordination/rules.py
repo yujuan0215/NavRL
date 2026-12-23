@@ -20,7 +20,8 @@ import math
 
 import numpy as np
 
-SAME_RULE = ('none', 'position', 'trajectory', 'gru', 'cv', 'belief_transformer')
+SAME_RULE = ('none', 'position', 'trajectory', 'gru', 'cv', 'belief_transformer',
+             'belief_v3', 'privileged')  # E5 (xinti 2026-12-23): v3 belief / privileged reference
 LEGACY = ('legacy_nearest', 'legacy_position', 'legacy_trajectory')
 MODES = SAME_RULE + LEGACY
 
@@ -598,7 +599,7 @@ class DecisionCore:
                  predictor=None, plan=None, schedule=None, map_prior=None):
         if mode not in MODES:
             raise ValueError(f'coordination.mode must be one of {MODES}')
-        if mode in ('gru', 'belief_transformer') and predictor is None:
+        if mode in ('gru', 'belief_transformer', 'belief_v3', 'privileged') and predictor is None:
             raise ValueError(f'{mode} mode requires a loaded predictor')
         self.mode = mode
         self.jobs = np.asarray(stations_xy, float)
@@ -628,6 +629,13 @@ class DecisionCore:
         self.forecasts = {}
         self.belief_intent_probs = None
         self.last_belief_decision_note = None
+        self.belief_v3 = None
+        self.priv = {}
+        self.hold = False
+        self.blocked_until = np.full(len(self.jobs), -1.0)
+        self.gate_hold_since = None
+        self.gate_cooldown_until = -1.0
+        self.gate_yields = self.gate_holds = 0
         # Zero-communication opening convention (see team_plan). 'none' keeps
         # the legacy behavior exactly: no route, no penalty.
         self.opening = params.get('opening', 'none')
@@ -667,7 +675,9 @@ class DecisionCore:
         # print("Base position:", self.base)
         # print("done:", done)
         # print("==================================\n")
-        home = self.router.return_distance(position, self.base)
+        # xinti 2026-12-23: open layouts have no router (legacy grid / euclidean distance)
+        home = (self.router.return_distance(position, self.base) if self.router is not None
+                else self.distance(position, self.base))
         due = t + home / self.p['return_speed_mps'] + self.p['return_margin_s'] >= self.p['deadline_s']
         if (due or done.all()) and self.return_triggered_at is None:
             self.return_triggered_at = t
@@ -820,6 +830,13 @@ class DecisionCore:
         available = [k for k in range(len(self.jobs)) if not done[k]]
         if not available:
             return self.target
+        self.hold = False
+        if self.p.get('yield_gate', 'off') == 'on':
+            blocked = [k for k in available if self.blocked_until[k] > t]
+            if blocked and len(blocked) < len(available):
+                available = [k for k in available if k not in blocked]
+            if self.target in blocked and self.target not in available:
+                self.target = None
         if self.opening_pending:
             self.opening_pending = False
             first = next((k for k in self.route if k in available), None)
@@ -836,9 +853,168 @@ class DecisionCore:
                 return None
         if self.mode in LEGACY:
             return self._choose_legacy(t, position, histories, available)
-        return self._choose_same_rule(t, position, histories, available)
+        target = self._choose_same_rule(t, position, histories, available, done)
+        if self._gate(t, position, histories, done):
+            self.hold = True
+        elif self.target is None and self.p.get('yield_gate', 'off') == 'on':
+            # yielded: decide again now among the stations that are not blocked
+            avail = [k for k in available if self.blocked_until[k] <= t]
+            if avail:
+                target = self._choose_same_rule(t, position, histories, avail, done)
+            else:
+                self.hold = True
+        return self.target
 
-    def _choose_same_rule(self, t, position, histories, available):
+    def _predict_peers(self, t, position, histories, done):
+        if self.mode in ('gru', 'cv'):
+            return self._forecast(t, histories)
+        if self.mode == 'belief_transformer':
+            return self._belief_forecast(t, position, histories, done)
+        if self.mode == 'belief_v3':
+            res = self.belief_v3 = self.predictor.predict(t, done)
+            if res is None:
+                return {}
+            return {f'track{s}': res['track_traj'][s, :, :2].astype(float)
+                    for s, ok in enumerate(res['track_ok']) if ok}
+        if self.mode == 'privileged':
+            self.priv = self.predictor.teammates()
+            out = {}
+            for u, e in self.priv.items():
+                h = list(e['hist'])
+                if len(h) < 2:
+                    continue
+                (t0, p0), (t1, p1) = h[-2], h[-1]
+                v = (p1 - p0) / max(DT, t1 - t0)
+                out[f'uav{u}'] = p1 + v * DT * np.arange(1, HORIZON + 1)[:, None]
+            return out
+        return {}
+
+    # ------------------------------------------------------------ E5 gate
+    def _peer_picture(self, t, position, histories, done):
+        """[(traj (F,2), station_probs or None, eta_scale)] for the gate."""
+        peers = []
+        if self.mode == 'cv':
+            for fut in self._forecast(t, histories).values():
+                peers.append((np.asarray(fut, float), None))
+        elif self.mode == 'belief_v3':
+            res = self.belief_v3 = self.predictor.predict(t, done)
+            if res is None:
+                return peers
+            P, K = res['track_traj'].shape[0], len(self.jobs)
+            for r in range(len(res['others'])):
+                w = res['pointer'][r]
+                if w[:P].max() >= 0.5:           # it is one of my tracks: use that track's path
+                    j = int(w[:P].argmax())
+                    traj = res['track_traj'][j, :, :2]
+                else:                             # unseen: identity-level mean path
+                    traj = res['mean'][r, :, :2]
+                peers.append((np.asarray(traj, float), res['intent'][r, :K]))
+        elif self.mode == 'privileged':
+            self.priv = self.predictor.teammates()
+            for u, e in self.priv.items():
+                h = list(e['hist'])
+                if len(h) < 2:
+                    continue
+                (t0, p0), (t1, p1) = h[-2], h[-1]
+                v = (p1 - p0) / max(DT, t1 - t0)
+                probs = np.zeros(len(self.jobs))
+                if e.get('target') is not None:
+                    probs[e['target']] = 1.0
+                peers.append((p1 + v * DT * np.arange(1, HORIZON + 1)[:, None], probs))
+        return peers
+
+    def _gate(self, t, position, histories, done):
+        """Returns True when this UAV should hover for this sample."""
+        if self.p.get('yield_gate', 'off') != 'on' or self.target is None or self.returning:
+            return False
+        own = np.asarray(position[:2], float)
+        peers = self._peer_picture(t, position, histories, done)
+        if not peers:
+            self.gate_hold_since = None
+            return False
+        speed = self.p.get('cost_speed_mps', 0.6)
+        k = self.target
+        job = self.jobs[k]
+        d_me = float(self.distance(own, job)) if self.router is not None else float(np.linalg.norm(own - job))
+        # 1. duplicate yield - only when there is somewhere else to go; yielding the last
+        #    open station makes both UAVs back off forever (after-you deadlock)
+        alts = [j for j in range(len(self.jobs)) if not done[j] and j != k and self.blocked_until[j] <= t]
+        if d_me > 0.6 and alts:
+            claim = 0.0
+            for traj, probs in peers:
+                d_r = float(np.linalg.norm(traj[0] - job))
+                heading = probs[k] if probs is not None else float(
+                    np.linalg.norm(traj[-1] - job) < 1.0 or d_r < 0.6)
+                if heading > 0.05 and d_r / speed + self.p.get('yield_margin_s', 1.0) < d_me / speed:
+                    claim += heading
+            if claim >= self.p.get('yield_threshold', 0.5):
+                self.blocked_until[k] = t + self.p.get('yield_block_s', 4.0)
+                self.gate_yields += 1
+                self.target = None
+                self.last_select = -100.0
+                return False
+        # 2. path hold
+        if t < self.gate_cooldown_until or d_me < 0.6:
+            return False
+        steps = np.arange(1, HORIZON + 1) * DT
+        if self.router is not None:   # warehouse: walk the nominal A* polyline
+            line = np.asarray(self.router.polyline(own, job), float)[:, :2]
+            if len(line) < 2:
+                line = np.stack([own, job])
+            seg = np.linalg.norm(np.diff(line, axis=0), axis=1)
+            cum = np.concatenate([[0.0], np.cumsum(seg)])
+            s_ = np.minimum(steps * speed, cum[-1])
+            mine = np.stack([np.interp(s_, cum, line[:, 0]), np.interp(s_, cum, line[:, 1])], axis=1)
+        else:
+            direction = (job - own) / max(d_me, 1e-6)
+            mine = own + direction * np.minimum(steps * speed, d_me)[:, None]
+        clear = self.p.get('gate_clearance_m', 0.9)
+        conflict = False
+        for traj, _ in peers:
+            traj = traj[:HORIZON]
+            n = min(len(traj), len(mine))
+            gap = np.linalg.norm(mine[:n] - traj[:n], axis=1)
+            i = int(gap.argmin())
+            if gap[i] >= clear:
+                continue
+            slow = np.linalg.norm(traj[-1] - traj[0]) / max(DT, DT * (len(traj) - 1)) < 0.15
+            meet = mine[i]
+            if slow or np.linalg.norm(traj[0] - meet) <= np.linalg.norm(own - meet):
+                conflict = True
+                break
+        if not conflict:
+            self.gate_hold_since = None
+            return False
+        if self.gate_hold_since is None:
+            self.gate_hold_since = t
+        if t - self.gate_hold_since > self.p.get('gate_max_hold_s', 6.0):
+            self.gate_cooldown_until = t + self.p.get('gate_cooldown_s', 3.0)
+            self.gate_hold_since = None
+            return False
+        self.gate_holds += 1
+        return True
+
+    def _contention(self, position, available):
+        """Expected number of teammates that will reach station k before me."""
+        c = np.zeros(len(self.jobs))
+        own = np.asarray(position[:2], float)
+        sig = lambda x: 1.0 / (1.0 + math.exp(-x / 0.75))
+        if self.mode == 'belief_v3' and self.belief_v3 is not None:
+            res, K = self.belief_v3, len(self.jobs)
+            for r in range(len(res['others'])):
+                probs, later = res['intent'][r, :K], res['mean'][r, -1, :2]
+                for k in available:
+                    if probs[k] >= 0.05:
+                        c[k] += probs[k] * sig(np.linalg.norm(own - self.jobs[k]) - np.linalg.norm(later - self.jobs[k]))
+        elif self.mode == 'privileged':
+            for e in self.priv.values():
+                k = e.get('target')
+                if k is None or k not in available or not e['hist']:
+                    continue
+                c[k] += sig(np.linalg.norm(own - self.jobs[k]) - np.linalg.norm(e['hist'][-1][1] - self.jobs[k]))
+        return c
+
+    def _choose_same_rule(self, t, position, histories, available, done=None):
         if t < self.wait_until:
             self.waits += 1
             return self.target  # legacy wait keeps flying to the current target
@@ -847,11 +1023,7 @@ class DecisionCore:
         self.last_select = t
         own = self._own(position)
         cost = own / self.p['cost_speed_mps'] + self.durations + self.bias + self.penalty * self.foreign
-        forecasts = (
-            self._forecast(t, histories)
-            if self.mode in ('gru', 'cv')
-            else ({} if self.mode != 'belief_transformer' else self._belief_forecast(t, position, histories, done))
-        )
+        forecasts = self._predict_peers(t, position, histories, done)
         self.forecasts = forecasts
         conflict = self._scores(position, available, histories, forecasts)
         if self.mode == 'belief_transformer' and self.belief_intent_probs is not None:
@@ -862,6 +1034,8 @@ class DecisionCore:
                 if max_peer_prob[k] >= 0.5:
                     conflict[k] += float(max_peer_prob[k])
                     self.last_belief_decision_note = f'intent_contention_station_{k}'
+        if self.mode in ('belief_v3', 'privileged'):
+            conflict = conflict + self.p.get('contention_gain', 2.0) * self._contention(position, available)
         if conflict.sum() > 0:
             self.predicted_conflicts += 1
         cost = cost + self.p['conflict_cost'] * conflict

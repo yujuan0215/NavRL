@@ -58,8 +58,13 @@ def build(args):
             sys.path.insert(0, str(ROOT))
         from coordination.allocator import _settings
         _settings(validation_config.get('method') or {})
-    base = flatten(compose('benchmark', [f'scenario={preset}']))
+    # --profile NAME runs on an official research profile (benchmark/config/NAME.yaml,
+    # e.g. research_360). Its sensor block comes from that profile, so sensor.* is
+    # compared against the profile, not against our (canonical-sensor) experiment.
+    base = flatten(compose(args.profile or 'benchmark', [f'scenario={preset}']))
     ours = flatten(mine)
+    if args.profile:
+        ours.update({k: v for k, v in base.items() if k.startswith('sensor.')})
     overrides, refused = [], []
     for key in sorted(set(base) | set(ours)):
         if key in ours and (key not in base or base[key] != ours[key]):
@@ -78,7 +83,10 @@ def build(args):
     if args.record and not args.output_dir and args.mode != 'validate':
         raise SystemExit('--record requires --output-dir')
     script = 'coordination/navrl_record.sh' if args.record else 'scripts/navrl_benchmark.sh'
-    command = ['bash', str(ROOT / script), args.mode, '--scenario', preset,
+    command = ['bash', str(ROOT / script), args.mode, '--scenario', preset]
+    if args.profile:
+        command += ['--config', args.profile]
+    command += [
                '--allocator', experiment.get('allocator', 'coordination.allocator:create')]
     for o in overrides:
         command += ['--override', o]
@@ -93,6 +101,7 @@ def main():
     parser.add_argument('--config', default='coordination_open_multi')
     parser.add_argument('--set', action='append', default=[], help='extra run.py override, key=value')
     parser.add_argument('--output-dir')
+    parser.add_argument('--profile', help='official research profile for run.py --config, e.g. research_360')
     parser.add_argument('--print', action='store_true', help='print the command and exit')
     parser.add_argument('--record', action='store_true',
                         help='save per-tick truth/observation traces under <output-dir>/traces')

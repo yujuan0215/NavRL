@@ -51,6 +51,10 @@ DEFAULTS = dict(
     local_improvement_lambda_s=10.0,    # allowed values: 0, 5, 10, 20
     local_improvement_max_iterations=20,
     checkpoint=None, checkpoint_sha256=None, device='cpu',
+    contention_gain=2.0,                # E5 belief_v3 / privileged: weight of the contention term
+    yield_gate='off',                   # E5: off | on (duplicate yield + path hold, see rules._gate)
+    yield_margin_s=1.0, yield_threshold=0.5, yield_block_s=4.0,
+    gate_clearance_m=0.9, gate_max_hold_s=6.0, gate_cooldown_s=3.0,
     log_dir=None,
 )
 CHOICES = dict(distance=('legacy_grid_manhattan', 'euclidean', 'nominal_astar'),
@@ -58,7 +62,7 @@ CHOICES = dict(distance=('legacy_grid_manhattan', 'euclidean', 'nominal_astar'),
                early_return=('log_only', 'hold', 'return_to_base'),
                peers=('all_valid_slots', 'typed_peer_uav'), opening=OPENINGS,
                takeover=TAKEOVERS, occupancy_mode=('off', 'plan'),
-               local_improvement=('off', 'task_reassignment'))
+               local_improvement=('off', 'task_reassignment'), yield_gate=('off', 'on'))
 
 
 def _array(value):
@@ -73,6 +77,8 @@ def _settings(config):
     if unknown:
         raise ValueError(f'unknown method.coordination keys: {sorted(unknown)}')
     p = {**DEFAULTS, **given}
+    if isinstance(p.get('yield_gate'), bool):   # YAML reads on/off as booleans
+        p['yield_gate'] = 'on' if p['yield_gate'] else 'off'
     if p['mode'] not in MODES:
         raise ValueError(f'coordination.mode must be one of {MODES}')
     for key, allowed in CHOICES.items():
@@ -265,6 +271,14 @@ class CoordinationAllocator:
             if not self.p['checkpoint']:
                 raise ValueError('belief_transformer mode requires coordination.checkpoint')
             self.predictor = BeliefTransformerPredictor(self.p['checkpoint'], self.p['device'])
+        elif self.p['mode'] == 'belief_v3':
+            if not self.p['checkpoint']:
+                raise ValueError('belief_v3 mode requires coordination.checkpoint')
+            from .belief_online import BeliefV3Online
+            self.predictor = BeliefV3Online(self.p['checkpoint'], self.p['device'], self.p['track_max_age_s'])
+        elif self.p['mode'] == 'privileged':
+            from .belief_online import PrivilegedView
+            self.predictor = PrivilegedView()
         self.reset(seed=0, map_prior=None)
 
     def reset(self, *, seed, map_prior=None):
@@ -279,6 +293,9 @@ class CoordinationAllocator:
                                     self.p['gate_growth_mps'], self.p['history_len'])
         self._log = None
         self._logged_return = False
+        if self.p['mode'] == 'belief_v3' and self.predictor is not None:
+            self.predictor.tracker = self.tracker
+            self.predictor.ego.clear()
         self.schedule_meta = None
         self.last_tick_record = None
 
@@ -306,7 +323,8 @@ class CoordinationAllocator:
             opening=self.p['opening'],
             route=None if self.plan is None else [self.station_ids[k] for k in self.plan[self.identity - 1]],
             opening_target=None if c.opening_target is None else self.station_ids[c.opening_target],
-            takeover=self.p['takeover'], takeovers=c.takeovers, idle_decisions=c.idle)
+            takeover=self.p['takeover'], takeovers=c.takeovers, idle_decisions=c.idle,
+            gate_yields=getattr(c, 'gate_yields', 0), gate_holds=getattr(c, 'gate_holds', 0))
         if self.schedule_meta is not None:
             result.update(occupancy_schedule=self.schedule_meta)
         return result
@@ -350,7 +368,9 @@ class CoordinationAllocator:
         self.core = DecisionCore(
             self.p['mode'], xy, durations, view.base[:2], self.seed, self.identity - 1, self.p,
             self.predictor, plan=self.plan, schedule=schedule, map_prior=self.map_prior)
-        if self.p['mode'] == 'belief_transformer' and self.predictor is not None:
+        if self.p['mode'] == 'privileged':
+            self.predictor.bind(self.seed, self.identity - 1)
+        if self.p['mode'] in ('belief_transformer', 'belief_v3') and self.predictor is not None:
             bases = published_bases(self.p['team_size'])
             stations_xyz = [s.position for s in stations]
             routes = self.plan if self.plan is not None else [[] for _ in bases]
@@ -383,6 +403,8 @@ class CoordinationAllocator:
             None if object_type is None else _array(object_type),
             None if sensor_origin is None else _array(sensor_origin),
         )
+        if self.p['mode'] == 'belief_v3':
+            self.predictor.push_ego(t, ego)
         decision_made = False
         sampled = False
         intent_station = NO_DECISION
@@ -402,6 +424,9 @@ class CoordinationAllocator:
             previous_select_time = self.core.last_select
             previous_opening_pending = self.core.opening_pending
             self.core.choose(t, ego[:3], histories, done)
+            if self.p['mode'] == 'privileged':
+                from .belief_online import PrivilegedRegistry
+                PrivilegedRegistry.publish(self.seed, self.identity - 1, t, ego[:3], self.core.target)
             c = self.core
             decision_made = (
                 c.last_select != previous_select_time
@@ -432,7 +457,7 @@ class CoordinationAllocator:
         c = self.core
         if not sampled:
             intent_state = 'retained_target' if c.target is not None else 'not_decided'
-        if c.returning or c.target is None:
+        if c.returning or c.target is None or getattr(c, 'hold', False):
             reason = (AssignmentReason.RETURNING if c.returning
                       else AssignmentReason.NO_TARGET)
             self.last_tick_record = dict(
