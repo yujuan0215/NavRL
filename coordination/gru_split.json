@@ -1,0 +1,16 @@
+{
+  "schema_version": "task3-world-model-split-v1",
+  "history_length": 8,
+  "prediction_horizon": 8,
+  "dt_s": 0.25,
+  "peer_history_alignment_tolerance_s": 0.03,
+  "training_seed_min": 20000,
+  "held_out_test_seeds": [
+    10000, 10001, 10002, 10003, 10004, 10005,
+    10006, 10007, 10008, 10009, 10010, 10011
+  ],
+  "validation_fraction_of_training_pool": 0.2,
+  "validation_hash_salt": "task3-world-model-v1",
+  "seed_assignment": "sha256(salt:seed) modulo 10000; values below fraction*10000 go to validation",
+  "unassigned_seed_policy": "exclude_and_report"
+}

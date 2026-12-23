@@ -1,0 +1,12 @@
+{
+  "seed": 20261222,
+  "epochs": 30,
+  "batch_size": 256,
+  "learning_rate": 0.001,
+  "weight_decay": 0.0,
+  "hidden_size": 64,
+  "device": "auto",
+  "num_workers": 0,
+  "gradient_clip_norm": 1.0,
+  "checkpoint_metric": "validation_ade"
+}

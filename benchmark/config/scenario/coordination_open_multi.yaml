@@ -1,0 +1,13 @@
+# Research variant for the coordination group (not a canonical default).
+# open_multi with per-station service durations supplied explicitly.
+#
+# Durations: CANDIDATE, pending group approval. The world-model-coord-v1 seed
+# 9200 job list S1..S12 had durations [7,3,5,5,3,3,7,3,7,7,5,5] s. They are
+# transplanted here by ID order onto the shared S01..S12, which are different
+# physical sites; legacy durations were also drawn per seed. Alternative
+# (seed 13000 job order, also not the same sites): [3,7,7,5,7,3,3,7,7,3,7,3].
+defaults:
+  - open_multi
+  - _self_
+
+station_service_durations_s: [7.0, 3.0, 5.0, 5.0, 3.0, 3.0, 7.0, 3.0, 7.0, 7.0, 5.0, 5.0]

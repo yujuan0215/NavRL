@@ -1,0 +1,21 @@
+# Research-only Two-pass occupancy schedule. Canonical config remains unchanged.
+defaults:
+  - coordination_open_multi
+  - _self_
+
+method:
+  coordination:
+    mode: none
+    cost_speed_mps: 0.6
+    plan_speed_mps: 0.6
+    checkpoint: null
+    checkpoint_sha256: null
+    opening: partition
+    occupancy_mode: plan
+    local_improvement: "off"
+    local_improvement_lambda_s: 10.0
+    local_improvement_max_iterations: 20
+    clearance_m: 0.8
+    pre_arrival_s: 1.0
+    linger_s: 2.0
+    occupancy_penalty_s: 10.0

@@ -1,0 +1,929 @@
+"""Station-selection rules ported from world-model-coord-v1.
+
+Two rule families are kept apart because the legacy results come from
+different tables:
+
+* same-rule family (``wm_policy.WorldModelAllocator``, the information-source
+  ablation and the GRU row of the main table): ``none``, ``position``,
+  ``trajectory``, ``gru``, plus the new ``cv`` baseline that feeds a
+  constant-velocity forecast through the GRU conflict scoring.
+* legacy allocator family (``allocation.Allocator``, the nearest / position /
+  trajectory rows of the main table): ``legacy_nearest``, ``legacy_position``,
+  ``legacy_trajectory``.
+
+``DecisionCore.choose`` is called once per 0.25 s observer sample with the
+own position, the observer's peer histories {label: deque[(t, xy)]} and the
+completion flags. It reproduces the legacy decision logic. Inputs come only
+from the caller; nothing here reads simulator state.
+"""
+import math
+
+import numpy as np
+
+SAME_RULE = ('none', 'position', 'trajectory', 'gru', 'cv', 'belief_transformer')
+LEGACY = ('legacy_nearest', 'legacy_position', 'legacy_trajectory')
+MODES = SAME_RULE + LEGACY
+
+# Legacy 0.25 m grid (explore.py). In an obstacle-free arena the 4-connected
+# BFS cost used by the legacy allocator equals Manhattan distance in cells.
+CELL, X0, Y0 = 0.25, -8.0, -5.75
+DT, HORIZON = 0.25, 8
+
+
+def grid_cell(p):
+    return (int(math.floor((p[0] - X0) / CELL)), int(math.floor((p[1] - Y0) / CELL)))
+
+
+def grid_distance(a, b):
+    ca, cb = grid_cell(a), grid_cell(b)
+    return (abs(ca[0] - cb[0]) + abs(ca[1] - cb[1])) * CELL
+
+
+def euclidean(a, b):
+    return float(math.hypot(a[0] - b[0], a[1] - b[1]))
+
+
+OPENINGS = ('none', 'assignment', 'partition')
+TAKEOVERS = ('schedule', 'any')
+
+
+def team_plan(bases_xy, stations_xy, durations, distance, speed):
+    return team_schedule(bases_xy, stations_xy, durations, distance, speed)[0]
+
+
+def team_schedule(bases_xy, stations_xy, durations, distance, speed):
+    """Deterministic team schedule that every UAV computes on its own.
+
+    Inputs are prior knowledge common to the whole team (published base
+    positions, station positions, service durations) and the algorithm has no
+    randomness, so all UAVs obtain the same routes with no communication.
+    List scheduling: repeatedly give the (UAV, station) pair with the earliest
+    nominal finish time; ties go to the lower UAV index, then station index.
+    Returns (routes, arrive, finish): one station-index route per UAV (0-based
+    UAV order) and each station's nominal arrival / completion time.
+    """
+    n, m = len(bases_xy), len(stations_xy)
+    free, where = [0.0] * n, [tuple(map(float, b[:2])) for b in bases_xy]
+    routes, left = [[] for _ in range(n)], set(range(m))
+    arrive, finish_at = [0.0] * m, [0.0] * m
+    while left:
+        finish, u, k = min((free[u] + distance(where[u], stations_xy[k]) / speed + float(durations[k]), u, k)
+                           for u in range(n) for k in sorted(left))
+        routes[u].append(k)
+        arrive[k], finish_at[k] = finish - float(durations[k]), finish
+        free[u], where[u] = finish, tuple(map(float, stations_xy[k][:2]))
+        left.remove(k)
+    return routes, arrive, finish_at
+
+
+def _segment_disk_interval(start, end, center, radius):
+    """Return the segment parameter interval inside a station clearance disk."""
+    ax, ay = float(start[0]), float(start[1])
+    dx, dy = float(end[0]) - ax, float(end[1]) - ay
+    wx, wy = ax - float(center[0]), ay - float(center[1])
+    a = dx * dx + dy * dy
+    c = wx * wx + wy * wy - float(radius) ** 2
+    eps = 1e-12
+    if a <= eps:
+        return (0.0, 1.0) if c <= eps else None
+    b = 2.0 * (wx * dx + wy * dy)
+    disc = b * b - 4.0 * a * c
+    if disc < -eps:
+        return None
+    root = math.sqrt(max(0.0, disc))
+    lo = max(0.0, (-b - root) / (2.0 * a))
+    hi = min(1.0, (-b + root) / (2.0 * a))
+    return (lo, hi) if lo <= hi + eps else None
+
+
+class NominalAStarRouter:
+    """Cached 2D A* polyline router reusing benchmark.planner.GlobalPlanner."""
+
+    def __init__(self, map_prior):
+        if map_prior is None:
+            raise ValueError('NominalAStarRouter requires a non-None map_prior')
+        from planner import GlobalPlanner
+        self.planner = GlobalPlanner(map_prior)
+        self._cache = {}
+
+    def _compute(self, start, end):
+        a = (round(float(start[0]), 6), round(float(start[1]), 6))
+        b = (round(float(end[0]), 6), round(float(end[1]), 6))
+        key = (a, b)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        if math.hypot(b[0] - a[0], b[1] - a[1]) <= 1e-9:
+            result = ((a, b), 0.0)
+            self._cache[key] = result
+            return result
+        ## DEBUG
+        if not self.planner.allows(a) or not self.planner.allows(b):
+            # print("\n========== ASTAR INVALID ENDPOINT ==========")
+            # print("start:", a)
+            # print("goal:", b)
+            # print("start_allowed:", self.planner.allows(a))
+            # print("goal_allowed:", self.planner.allows(b))
+            # print("x_limit:", self.planner.x_limit)
+            # print("y_limit:", self.planner.y_limit)
+
+            # for rect in self.planner.rectangles:
+            #     x0, y0, x1, y1 = rect
+            #     if x0 <= a[0] <= x1 and y0 <= a[1] <= y1:
+            #         print("START INSIDE SHELF:", rect)
+            #     if x0 <= b[0] <= x1 and y0 <= b[1] <= y1:
+            #         print("GOAL INSIDE SHELF:", rect)
+            # print("============================================\n")
+            import traceback
+            print("\n========== ASTAR INVALID ENDPOINT ==========")
+            print("start:", a)
+            print("goal:", b)
+            print("start_allowed:", self.planner.allows(a))
+            print("goal_allowed:", self.planner.allows(b))
+            print("CALL STACK:")
+            traceback.print_stack()
+            print("============================================\n")
+        waypoints = self.planner.plan(a, b)
+        polyline = (a,) + tuple((float(wp[0]), float(wp[1])) for wp in waypoints)
+        if polyline[-1] != b:
+            polyline = polyline + (b,)
+        length = sum(
+            math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+            for p0, p1 in zip(polyline[:-1], polyline[1:])
+        )
+        result = (polyline, float(length))
+        self._cache[key] = result
+        self._cache[(b, a)] = (polyline[::-1], float(length))
+        return result
+
+    def polyline(self, start, end):
+        return self._compute(start, end)[0]
+
+    def _distance_with_reentry(self, start, end):
+        a = (float(start[0]), float(start[1]))
+        b = (float(end[0]), float(end[1]))
+
+        # 目的地必須在 nominal map 的合法區域內
+        if not self.planner.allows(b):
+            raise ValueError(
+                f'A* destination outside nominal clearance: {b}'
+            )
+
+        # 起點合法，直接使用原本 A*
+        if self.planner.allows(a):
+            return self._compute(a, b)[1]
+
+        # 起點非法，尋找 re-entry waypoint
+        z = float(start[2]) if len(start) > 2 else 1.2
+
+        reentry = self.planner.reentry_waypoint(
+            (a[0], a[1], z)
+        )
+
+        reentry_xy = (
+            float(reentry[0]),
+            float(reentry[1]),
+        )
+
+        # 確認 re-entry waypoint 合法
+        if not self.planner.allows(reentry_xy):
+            raise ValueError(
+                f'Reentry waypoint outside nominal clearance: '
+                f'{reentry_xy}'
+            )
+
+        # 估算從非法起點到 re-entry waypoint 的直線距離
+        prefix_distance = math.hypot(
+            reentry_xy[0] - a[0],
+            reentry_xy[1] - a[1],
+        )
+
+        # 從合法 waypoint 使用 A* 計算到目的地
+        astar_distance = self._compute(
+            reentry_xy,
+            b,
+        )[1]
+
+        return prefix_distance + astar_distance
+
+
+    def distance(self, start, end):
+        return self._distance_with_reentry(start, end)
+
+
+    def return_distance(self, position, base):
+        return self._distance_with_reentry(position, base)
+
+    # def distance(self, start, end):
+    #     return self._compute(start, end)[1]
+
+    # def return_distance(self, position, base):
+    #     a = (float(position[0]), float(position[1]))
+    #     b = (float(base[0]), float(base[1]))
+    #     z = float(position[2]) if len(position) > 2 else 1.2
+    #     print("\n========== RETURN DISTANCE DEBUG ==========")
+    #     print("original position:", a)
+    #     print("base:", b)
+    #     print("original allowed:", self.planner.allows(a))
+    #     # 目的地必須合法
+    #     if not self.planner.allows(b):
+    #         raise ValueError(
+    #             f'Return destination outside nominal clearance: {b}'
+    #         )
+    #     # 起點合法，直接使用原本 A*
+    #     if self.planner.allows(a):
+    #         distance = self.distance(a, b)
+    #         print("direct A* distance:", distance)
+    #         print("===========================================\n")
+    #         return distance
+    #     # 起點非法，尋找 re-entry waypoint
+    #     reentry = self.planner.reentry_waypoint(
+    #         (a[0], a[1], z)
+    #     )
+    #     reentry_xy = (
+    #         float(reentry[0]),
+    #         float(reentry[1])
+    #     )
+    #     print("reentry waypoint:", reentry)
+    #     print(
+    #         "reentry allowed:",
+    #         self.planner.allows(reentry_xy)
+    #     )
+    #     prefix_distance = math.hypot(
+    #         reentry_xy[0] - a[0],
+    #         reentry_xy[1] - a[1]
+    #     )
+    #     astar_distance = self.distance(reentry_xy, b)
+    #     total_distance = prefix_distance + astar_distance
+    #     print("prefix distance:", prefix_distance)
+    #     print("A* distance:", astar_distance)
+    #     print("total return distance:", total_distance)
+    #     print("===========================================\n")
+    #     return total_distance
+
+
+def _leg_occupancy_conflicts(start, end, departure, travel_s, events, owner, clearance_m,
+                             path_fn=None):
+    """Return unique event IDs intersected in space and time by one leg.
+
+    Each event is (event_id, owner_uav, station_xy, occupied_from, occupied_to).
+    The endpoint at +infinity is supported for a route's fixed terminal.
+    """
+    polyline = (
+        path_fn(start, end)
+        if path_fn is not None
+        else ((float(start[0]), float(start[1])), (float(end[0]), float(end[1])))
+    )
+    segments = list(zip(polyline[:-1], polyline[1:]))
+    seg_lengths = [math.hypot(p1[0] - p0[0], p1[1] - p0[1]) for p0, p1 in segments]
+    total_len = sum(seg_lengths)
+    conflicts = set()
+    for event_id, event_owner, center, occupied_from, occupied_to in events:
+        if event_owner == owner:
+            continue
+        if total_len <= 1e-12:
+            interval = _segment_disk_interval(polyline[0], polyline[-1], center, clearance_m)
+            if interval is not None:
+                enter = departure + interval[0] * travel_s
+                leave = departure + interval[1] * travel_s
+                if max(enter, occupied_from) <= min(leave, occupied_to) + 1e-9:
+                    conflicts.add(event_id)
+            continue
+        cum_len = 0.0
+        for (p0, p1), seg_len in zip(segments, seg_lengths):
+            seg_dep = departure + (cum_len / total_len) * travel_s
+            seg_dur = (seg_len / total_len) * travel_s
+            cum_len += seg_len
+            interval = _segment_disk_interval(p0, p1, center, clearance_m)
+            if interval is None:
+                continue
+            enter = seg_dep + interval[0] * seg_dur
+            leave = seg_dep + interval[1] * seg_dur
+            if max(enter, occupied_from) <= min(leave, occupied_to) + 1e-9:
+                conflicts.add(event_id)
+                break
+    return conflicts
+
+
+def _evaluate_occupancy_candidate(owner, start, candidate, terminal, free_time,
+                                  candidate_duration, terminal_duration, events,
+                                  distance, speed, clearance_m, path_fn=None):
+    """Score both candidate legs using this iteration's route state and events."""
+    to_candidate_s = distance(start, candidate) / speed
+    candidate_arrival = free_time + to_candidate_s
+    candidate_finish = candidate_arrival + float(candidate_duration)
+    to_terminal_s = distance(candidate, terminal) / speed
+    terminal_arrival = candidate_finish + to_terminal_s
+    terminal_finish = terminal_arrival + float(terminal_duration)
+    conflicts = _leg_occupancy_conflicts(
+        start, candidate, free_time, to_candidate_s, events, owner, clearance_m,
+        path_fn=path_fn)
+    conflicts.update(_leg_occupancy_conflicts(
+        candidate, terminal, candidate_finish, to_terminal_s, events, owner, clearance_m,
+        path_fn=path_fn))
+    return terminal_finish, candidate_arrival, candidate_finish, conflicts
+
+
+def _evaluate_complete_schedule(routes, bases_xy, stations_xy, durations, distance, speed,
+                                terminals, baseline_terminal_arrival, clearance_m,
+                                pre_arrival_s, linger_s, path_fn=None):
+    """Recompute a complete candidate schedule and its occupancy metrics.
+
+    Terminal identity is fixed, but its arrival and occupancy interval are
+    recomputed from the candidate routes. Conflicts are unique
+    (travelling-UAV, occupied-station-event) pairs across all route legs.
+    """
+    routes = [list(route) for route in routes]
+    n, m = len(bases_xy), len(stations_xy)
+    assigned = [k for route in routes for k in route]
+    if sorted(assigned) != list(range(m)):
+        raise ValueError('candidate schedule must assign every station exactly once')
+    if len(terminals) != n or len(set(terminals)) != n:
+        raise ValueError('candidate schedule requires one unique terminal per UAV')
+    if any(not route or route[-1] != terminals[u] or terminals[u] in route[:-1]
+           for u, route in enumerate(routes)):
+        raise ValueError('each fixed terminal must appear once, at the end of its route')
+
+    arrive, finish_at = [0.0] * m, [0.0] * m
+    route_distances, completions = [], []
+    for u, route in enumerate(routes):
+        time = 0.0
+        position = tuple(map(float, bases_xy[u][:2]))
+        route_distance = 0.0
+        for k in route:
+            leg_distance = distance(position, stations_xy[k])
+            route_distance += leg_distance
+            time += leg_distance / speed
+            arrive[k] = time
+            time += float(durations[k])
+            finish_at[k] = time
+            position = tuple(map(float, stations_xy[k][:2]))
+        route_distances.append(route_distance)
+        completions.append(time)
+
+    terminal_set = set(terminals)
+    events = []
+    for u, route in enumerate(routes):
+        for k in route:
+            occupied_from = arrive[k] - pre_arrival_s
+            occupied_to = math.inf if k in terminal_set else finish_at[k] + linger_s
+            events.append((('station', u, k), u, stations_xy[k], occupied_from, occupied_to))
+
+    conflict_pairs = set()
+    for u, route in enumerate(routes):
+        position = tuple(map(float, bases_xy[u][:2]))
+        departure = 0.0
+        for k in route:
+            travel_s = distance(position, stations_xy[k]) / speed
+            conflict_pairs.update((u, event_id) for event_id in _leg_occupancy_conflicts(
+                position, stations_xy[k], departure, travel_s, events, u, clearance_m,
+                path_fn=path_fn))
+            departure = arrive[k] + float(durations[k])
+            position = tuple(map(float, stations_xy[k][:2]))
+
+    candidate_terminal_arrival = [float(arrive[k]) for k in terminals]
+    deltas = [current - baseline for current, baseline in
+              zip(candidate_terminal_arrival, baseline_terminal_arrival)]
+    metrics = dict(
+        makespan=max(completions) if completions else 0.0,
+        total_route_distance=sum(route_distances),
+        predicted_conflict_count=len(conflict_pairs),
+        route_distances=route_distances,
+        workload_completion_s=completions,
+        workload_balance_s=(max(completions) - min(completions) if completions else 0.0),
+        baseline_terminal_arrival=list(map(float, baseline_terminal_arrival)),
+        candidate_terminal_arrival=candidate_terminal_arrival,
+        terminal_arrival_delta=deltas,
+        terminal_arrival_mean_abs_delta=(sum(map(abs, deltas)) / n if n else 0.0),
+        terminal_arrival_max_abs_delta=(max(map(abs, deltas)) if deltas else 0.0),
+        arrive=arrive,
+        finish=finish_at,
+    )
+    return routes, metrics
+
+
+def _route_signature(routes):
+    return tuple(tuple(route) for route in routes)
+
+
+def _reassignment_neighbors(routes, terminals):
+    """Yield every one-station move to another UAV and pre-terminal position."""
+    owner = {k: u for u, route in enumerate(routes) for k in route}
+    terminal_set = set(terminals)
+    for station in sorted(owner):
+        if station in terminal_set:
+            continue
+        source = owner[station]
+        for destination in range(len(routes)):
+            if destination == source:
+                continue
+            source_routes = [list(route) for route in routes]
+            source_routes[source].remove(station)
+            # Insertion indices range only over positions before the terminal.
+            for position in range(len(source_routes[destination])):
+                candidate = [list(route) for route in source_routes]
+                candidate[destination].insert(position, station)
+                operation = dict(station=station, from_uav=source, to_uav=destination,
+                                 insert_position=position)
+                yield candidate, operation
+
+
+def _local_improvement_rank(metrics, routes, conflict_penalty_s):
+    objective = metrics['makespan'] + conflict_penalty_s * metrics['predicted_conflict_count']
+    return objective, metrics['total_route_distance'], _route_signature(routes)
+
+
+def _improve_task_reassignments(routes, bases_xy, stations_xy, durations, distance, speed,
+                                terminals, baseline_terminal_arrival, clearance_m,
+                                pre_arrival_s, linger_s, conflict_penalty_s, max_iterations,
+                                path_fn=None):
+    """Deterministic best-improvement descent over single-station reassignments."""
+    current_routes, current_metrics = _evaluate_complete_schedule(
+        routes, bases_xy, stations_xy, durations, distance, speed, terminals,
+        baseline_terminal_arrival, clearance_m, pre_arrival_s, linger_s, path_fn=path_fn)
+    initial_rank = _local_improvement_rank(current_metrics, current_routes, conflict_penalty_s)
+    operations, scans, stop_reason = [], 0, 'max_iterations'
+
+    while scans < max_iterations:
+        scans += 1
+        current_rank = _local_improvement_rank(current_metrics, current_routes, conflict_penalty_s)
+        best_rank, best_routes, best_metrics, best_operation = current_rank, None, None, None
+        for candidate_routes, operation in _reassignment_neighbors(current_routes, terminals):
+            _, candidate_metrics = _evaluate_complete_schedule(
+                candidate_routes, bases_xy, stations_xy, durations, distance, speed,
+                terminals, baseline_terminal_arrival, clearance_m, pre_arrival_s, linger_s,
+                path_fn=path_fn)
+            rank = _local_improvement_rank(candidate_metrics, candidate_routes, conflict_penalty_s)
+            if rank < best_rank:
+                best_rank, best_routes, best_metrics, best_operation = (
+                    rank, candidate_routes, candidate_metrics, operation)
+        if best_routes is None:
+            stop_reason = 'no_improvement'
+            break
+
+        operation = dict(best_operation)
+        operation.update(
+            iteration=scans,
+            objective_before=current_rank[0],
+            objective_after=best_rank[0],
+            conflicts_before=current_metrics['predicted_conflict_count'],
+            conflicts_after=best_metrics['predicted_conflict_count'],
+            makespan_before=current_metrics['makespan'],
+            makespan_after=best_metrics['makespan'],
+        )
+        operations.append(operation)
+        current_routes, current_metrics = best_routes, best_metrics
+
+    metadata = dict(
+        mode='task_reassignment',
+        lambda_s=conflict_penalty_s,
+        max_iterations=max_iterations,
+        iterations=scans,
+        stop_reason=stop_reason,
+        initial_objective=initial_rank[0],
+        final_objective=_local_improvement_rank(
+            current_metrics, current_routes, conflict_penalty_s)[0],
+        operations=operations,
+        makespan=current_metrics['makespan'],
+        total_route_distance=current_metrics['total_route_distance'],
+        predicted_conflict_count=current_metrics['predicted_conflict_count'],
+        route_distances=current_metrics['route_distances'],
+        workload_completion_s=current_metrics['workload_completion_s'],
+        workload_balance_s=current_metrics['workload_balance_s'],
+    )
+    return current_routes, current_metrics, metadata
+
+
+def team_schedule_occupancy(bases_xy, stations_xy, durations, distance, speed,
+                             clearance_m, pre_arrival_s, linger_s, occupancy_penalty_s,
+                             *, local_improvement='off', local_improvement_lambda_s=10.0,
+                             local_improvement_max_iterations=20, path_fn=None):
+    """Two-pass schedule retaining baseline terminal stations and costing both legs.
+
+    Pass 1 is the unchanged baseline scheduler. Pass 2 reserves its per-UAV
+    terminal stations, then greedily assigns every other station. Its initial
+    terminal reservations use Pass 1 arrival times. Local improvement, when
+    enabled, fully reevaluates each candidate and uses its current terminal
+    arrival for terminal occupancy.
+    """
+    baseline_routes, baseline_arrive, _ = team_schedule(
+        bases_xy, stations_xy, durations, distance, speed)
+    n, m = len(bases_xy), len(stations_xy)
+    if any(not route for route in baseline_routes):
+        raise ValueError('occupancy scheduling requires at least one baseline station per UAV')
+    terminal = [route[-1] for route in baseline_routes]
+    routes = [[] for _ in range(n)]
+    free = [0.0] * n
+    where = [tuple(map(float, base[:2])) for base in bases_xy]
+    left = set(range(m)) - set(terminal)
+    events = []
+    for u, k in enumerate(terminal):
+        events.append((('terminal', u, k), u, stations_xy[k],
+                       float(baseline_arrive[k]) - pre_arrival_s, math.inf))
+
+    while left:
+        best = None
+        for u in range(n):
+            for k in sorted(left):
+                cost, arrival, finish, conflicts = _evaluate_occupancy_candidate(
+                    u, where[u], stations_xy[k], stations_xy[terminal[u]], free[u],
+                    durations[k], durations[terminal[u]], events, distance, speed, clearance_m,
+                    path_fn=path_fn)
+                cost += occupancy_penalty_s * len(conflicts)
+                candidate = (cost, u, k, arrival, finish)
+                if best is None or candidate[:3] < best[:3]:
+                    best = candidate
+        _, u, k, arrival, finish = best
+        routes[u].append(k)
+        events.append((('station', u, k), u, stations_xy[k],
+                       arrival - pre_arrival_s, finish + linger_s))
+        free[u] = finish
+        where[u] = tuple(map(float, stations_xy[k][:2]))
+        left.remove(k)
+
+    for u in range(n):
+        routes[u].append(terminal[u])
+    terminal_baseline = [float(baseline_arrive[k]) for k in terminal]
+    pass2_terminal_arrival = []
+    for u, route in enumerate(routes):
+        time, position = 0.0, tuple(map(float, bases_xy[u][:2]))
+        for k in route:
+            time += distance(position, stations_xy[k]) / speed
+            if k == terminal[u]:
+                pass2_terminal_arrival.append(float(time))
+            time += float(durations[k])
+            position = tuple(map(float, stations_xy[k][:2]))
+    improvement_meta = None
+    if local_improvement == 'task_reassignment':
+        routes, candidate_metrics, improvement_meta = _improve_task_reassignments(
+            routes, bases_xy, stations_xy, durations, distance, speed, terminal,
+            terminal_baseline, clearance_m, pre_arrival_s, linger_s,
+            local_improvement_lambda_s, local_improvement_max_iterations,
+            path_fn=path_fn)
+        arrive, finish_at = candidate_metrics['arrive'], candidate_metrics['finish']
+        terminal_candidate = candidate_metrics['candidate_terminal_arrival']
+        deltas = candidate_metrics['terminal_arrival_delta']
+    elif local_improvement == 'off':
+        arrive, finish_at = [0.0] * m, [0.0] * m
+        for u, route in enumerate(routes):
+            time, position = 0.0, tuple(map(float, bases_xy[u][:2]))
+            for k in route:
+                time += distance(position, stations_xy[k]) / speed
+                arrive[k] = time
+                time += float(durations[k])
+                finish_at[k] = time
+                position = tuple(map(float, stations_xy[k][:2]))
+        terminal_candidate = [float(arrive[k]) for k in terminal]
+        deltas = [candidate - baseline for candidate, baseline in
+                  zip(terminal_candidate, terminal_baseline)]
+    else:
+        raise ValueError("local_improvement must be 'off' or 'task_reassignment'")
+    metadata = dict(
+        terminal_stations=list(terminal),
+        baseline_terminal_arrival=terminal_baseline,
+        candidate_terminal_arrival=terminal_candidate,
+        pass2_terminal_arrival=pass2_terminal_arrival,
+        terminal_arrival_delta=deltas,
+        terminal_arrival_mean_abs_delta=(sum(map(abs, deltas)) / n if n else 0.0),
+        terminal_arrival_max_abs_delta=(max(map(abs, deltas)) if deltas else 0.0),
+        terminal_arrival_mean_delta=(sum(deltas) / n if n else 0.0),
+    )
+    if improvement_meta is not None:
+        metadata['local_improvement'] = improvement_meta
+    return routes, arrive, finish_at, metadata
+
+
+class DecisionCore:
+    def __init__(self, mode, stations_xy, durations, base_xy, seed, identity, params,
+                 predictor=None, plan=None, schedule=None, map_prior=None):
+        if mode not in MODES:
+            raise ValueError(f'coordination.mode must be one of {MODES}')
+        if mode in ('gru', 'belief_transformer') and predictor is None:
+            raise ValueError(f'{mode} mode requires a loaded predictor')
+        self.mode = mode
+        self.jobs = np.asarray(stations_xy, float)
+        self.durations = np.asarray(durations, float)
+        self.base = np.asarray(base_xy, float)
+        self.p = params
+        self.predictor = predictor
+        if params['distance'] == 'nominal_astar':
+            self.router = NominalAStarRouter(map_prior)
+            self.distance = self.router.distance
+        elif params['distance'] == 'legacy_grid_manhattan':
+            self.router = None
+            self.distance = grid_distance
+        else:
+            self.router = None
+            self.distance = euclidean
+        # Same private tie-break as the legacy allocators (identity is 0-based).
+        self.bias = np.random.default_rng(seed + identity * 100003).uniform(0, .015, len(self.jobs))
+        self.target = None
+        self.last_select = -100.0
+        self.selected_at = 0.0
+        self.wait_until = -1.0
+        self.returning = False
+        self.return_triggered_at = None
+        self.switches = self.replans = self.maintains = self.waits = self.predicted_conflicts = 0
+        self.selections = []
+        self.forecasts = {}
+        self.belief_intent_probs = None
+        self.last_belief_decision_note = None
+        # Zero-communication opening convention (see team_plan). 'none' keeps
+        # the legacy behavior exactly: no route, no penalty.
+        self.opening = params.get('opening', 'none')
+        if self.opening not in OPENINGS:
+            raise ValueError(f'coordination.opening must be one of {OPENINGS}')
+        if self.opening != 'none' and plan is None:
+            raise ValueError('an opening convention requires the common team plan')
+        self.plan = plan
+        self.route = list(plan[identity]) if plan is not None else []
+        self.foreign = np.ones(len(self.jobs)) if plan is not None else np.zeros(len(self.jobs))
+        self.foreign[self.route] = 0.0
+        self.penalty = float(params.get('partition_penalty_s', 0.0)) if self.opening == 'partition' else 0.0
+        self.opening_pending = self.opening != 'none'
+        self.opening_target = None
+        # 'partition' takeover of a station on another UAV's route:
+        #   'any'      only the partition penalty discourages it;
+        #   'schedule' allowed only if this UAV would arrive takeover_margin_s
+        #              before the owner's nominal arrival, or the station is
+        #              overdue_s past its nominal completion. Otherwise hold.
+        self.takeover = params.get('takeover', 'schedule')
+        if self.takeover not in TAKEOVERS:
+            raise ValueError(f'coordination.takeover must be one of {TAKEOVERS}')
+        if self.opening == 'partition' and self.takeover == 'schedule' and schedule is None:
+            raise ValueError("takeover 'schedule' requires the common schedule times")
+        self.arrive, self.finish = (np.asarray(schedule[0]), np.asarray(schedule[1])) if schedule else (None, None)
+        self.plan_speed = float(params.get('plan_speed_mps') or params['cost_speed_mps'])
+        self.idle = self.takeovers = 0
+
+    # ---------------------------------------------------------------- helpers
+    def _own(self, position):
+        return np.array([self.distance(position, j) for j in self.jobs])
+
+    def _return_check(self, t, position, done):
+        # print("\n========== RETURN CHECK ==========")
+        # print("time:", t)
+        # print("UAV position:", position)
+        # print("Base position:", self.base)
+        # print("done:", done)
+        # print("==================================\n")
+        home = self.router.return_distance(position, self.base)
+        due = t + home / self.p['return_speed_mps'] + self.p['return_margin_s'] >= self.p['deadline_s']
+        if (due or done.all()) and self.return_triggered_at is None:
+            self.return_triggered_at = t
+        if due and self.p['early_return'] == 'hold':
+            self.returning = True
+        if done.all():
+            # Legacy order: returning is set before a completed target is cleared.
+            # The shared runner stops calling allocators at this point.
+            self.returning = True
+        return self.returning
+
+    ## DEBUG
+    # def _return_check(self, t, position, done):
+    #     if done.all():
+    #         self.returning = True
+    #         if self.return_triggered_at is None:
+    #             self.return_triggered_at = t
+    #         return self.returning
+    #     if self.p['early_return'] == 'log_only':
+    #         return self.returning
+    #     home = self.distance(position, self.base)
+    #     due = (
+    #         t
+    #         + home / self.p['return_speed_mps']
+    #         + self.p['return_margin_s']
+    #         >= self.p['deadline_s']
+    #     )
+    #     if due and self.return_triggered_at is None:
+    #         self.return_triggered_at = t
+    #     if due and self.p['early_return'] == 'hold':
+    #         self.returning = True
+    #     return self.returning
+
+    def _forecast(self, t, histories):
+        out = {}
+        for label, hist in histories.items():
+            if len(hist) < 2:
+                continue
+            times = np.array([h[0] for h in hist], float)
+            pos = np.array([h[1] for h in hist], float)
+            if self.mode == 'gru':
+                try:
+                    fut = self.predictor(pos, times)
+                except Exception:  # legacy behavior: skip a failed forecast
+                    continue
+            else:  # cv: last observed displacement, same horizon and spacing
+                dt = max(DT, times[-1] - times[-2])
+                v = (pos[-1] - pos[-2]) / dt
+                fut = pos[-1] + v * DT * np.arange(1, HORIZON + 1)[:, None]
+            if self.p['stale_forecast'] == 'truncate':
+                # A forecast made from an old sample is not a new forecast: keep
+                # only the steps that are still in the future.
+                when = times[-1] + DT * np.arange(1, len(fut) + 1)
+                fut = fut[when > t + 1e-9]
+                if not len(fut):
+                    continue
+            out[label] = np.asarray(fut, float)
+        return out
+
+    def _scores(self, position, available, histories, forecasts):
+        scores = np.zeros(len(self.jobs))
+        own = np.asarray(position[:2])
+        if self.mode == 'none':
+            return scores
+        if self.mode == 'position':
+            for hist in histories.values():
+                if not hist:
+                    continue
+                latest = hist[-1][1]
+                for k in available:
+                    d = np.linalg.norm(latest - self.jobs[k])
+                    if d < 1.2:
+                        scores[k] += 1.0
+                    if d + 0.25 < np.linalg.norm(own - self.jobs[k]):
+                        scores[k] += 0.5
+            return scores
+        if self.mode == 'trajectory':
+            for hist in histories.values():
+                if len(hist) < 2:
+                    continue
+                latest, old = hist[-1][1], hist[0][1]
+                elapsed = max(0.25, hist[-1][0] - hist[0][0])
+                for k in available:
+                    job = self.jobs[k]
+                    progress = (np.linalg.norm(old - job) - np.linalg.norm(latest - job)) / elapsed
+                    if progress > 0.15 and np.linalg.norm(latest - job) < 3.0:
+                        scores[k] += 0.8 + 0.4 * min(1.0, progress)
+                    if np.linalg.norm(latest - job) < 1.0:
+                        scores[k] += 0.5
+            return scores
+        radius = self.p['conflict_radius']
+        for fut in forecasts.values():
+            for k in available:
+                job = self.jobs[k]
+                if np.linalg.norm(fut[-1] - job) < 1.0:
+                    scores[k] += 1.0
+                near_job = np.min(np.linalg.norm(fut - job, axis=1))
+                if near_job < radius * 0.7:
+                    scores[k] += 0.3
+                if self.target is not None and k == self.target:
+                    if np.min(np.linalg.norm(fut - own, axis=1)) < radius and near_job < 1.2:
+                        scores[k] += 0.45
+        return scores
+
+    def _belief_forecast(self, t, position, histories, done):
+        tracks = getattr(self.predictor, 'latest_tracks', None)
+        result = self.predictor(t, position, histories, done, tracks=tracks)
+        self.belief_intent_probs = result.get('intent_probs')
+        return result.get('forecasts', {})
+
+    def _eligible(self, t, position, available):
+        own = set(self.route)
+        keep = []
+        for k in available:
+            if k in own or k == self.target:
+                keep.append(k)
+                continue
+            eta = t + self.distance(position, self.jobs[k]) / self.plan_speed
+            early = eta + self.p['takeover_margin_s'] <= self.arrive[k]
+            overdue = t >= self.finish[k] + self.p['overdue_s']
+            belief_abandoned = False
+            if (self.mode == 'belief_transformer' and self.belief_intent_probs is not None
+                    and k < self.belief_intent_probs.shape[1]):
+                max_prob = float(self.belief_intent_probs[:, k].max())
+                if t >= self.arrive[k] - self.p['takeover_margin_s'] and max_prob < 0.25:
+                    belief_abandoned = True
+                    self.last_belief_decision_note = f'belief_takeover_station_{k}'
+            if early or overdue or belief_abandoned:
+                keep.append(k)
+        return keep
+
+    def _commit(self, t, best):
+        if best != self.target:
+            if self.foreign[best] > 0:
+                self.takeovers += 1
+            if self.target is not None:
+                self.switches += 1
+            self.target = best
+            self.selected_at = t
+            self.selections.append((t, best))
+        return self.target
+
+    # ----------------------------------------------------------------- choose
+    def choose(self, t, position, histories, done):
+        done = np.asarray(done, bool)
+        if self._return_check(t, position, done):
+            return None
+        if self.target is not None and done[self.target]:
+            self.target = None
+        available = [k for k in range(len(self.jobs)) if not done[k]]
+        if not available:
+            return self.target
+        if self.opening_pending:
+            self.opening_pending = False
+            first = next((k for k in self.route if k in available), None)
+            if first is not None:
+                self.opening_target = first
+                self.last_select = t
+                return self._commit(t, first)
+        if self.opening == 'partition' and self.takeover == 'schedule':
+            available = self._eligible(t, position, available)
+            if not available:
+                self.idle += 1
+                if self.target is not None:
+                    self.target = None
+                return None
+        if self.mode in LEGACY:
+            return self._choose_legacy(t, position, histories, available)
+        return self._choose_same_rule(t, position, histories, available)
+
+    def _choose_same_rule(self, t, position, histories, available):
+        if t < self.wait_until:
+            self.waits += 1
+            return self.target  # legacy wait keeps flying to the current target
+        if t - self.last_select < self.p['decision_interval_s']:
+            return self.target
+        self.last_select = t
+        own = self._own(position)
+        cost = own / self.p['cost_speed_mps'] + self.durations + self.bias + self.penalty * self.foreign
+        forecasts = (
+            self._forecast(t, histories)
+            if self.mode in ('gru', 'cv')
+            else ({} if self.mode != 'belief_transformer' else self._belief_forecast(t, position, histories, done))
+        )
+        self.forecasts = forecasts
+        conflict = self._scores(position, available, histories, forecasts)
+        if self.mode == 'belief_transformer' and self.belief_intent_probs is not None:
+            k_count = len(self.jobs)
+            peer_station_probs = self.belief_intent_probs[:, :k_count]
+            max_peer_prob = peer_station_probs.max(axis=0)
+            for k in available:
+                if max_peer_prob[k] >= 0.5:
+                    conflict[k] += float(max_peer_prob[k])
+                    self.last_belief_decision_note = f'intent_contention_station_{k}'
+        if conflict.sum() > 0:
+            self.predicted_conflicts += 1
+        cost = cost + self.p['conflict_cost'] * conflict
+        best = min(available, key=lambda k: cost[k])
+        if self.target in available:
+            strong = conflict[self.target] >= self.p['strong_threshold']
+            clearly_better = cost[best] + self.p['margin'] < cost[self.target]
+            in_hold = (t - self.selected_at) < self.p['hold_s']
+            if own[self.target] < 0.45:
+                best = self.target
+                self.maintains += 1
+            elif in_hold and not (strong and clearly_better):
+                best = self.target
+                self.maintains += 1
+            elif strong and clearly_better:
+                job = self.jobs[self.target]
+                my_d = float(np.linalg.norm(np.asarray(position[:2]) - job))
+                if self.mode in ('gru', 'cv'):
+                    closer = any(np.linalg.norm(f[min(2, len(f) - 1)] - job) + 0.5 < my_d
+                                 for f in forecasts.values())
+                else:
+                    closer = any(np.linalg.norm(h[-1][1] - job) + 0.5 < my_d
+                                 for h in histories.values() if h)
+                if closer and my_d > 1.5:
+                    if t - self.selected_at < self.p['hold_s'] * 0.5:
+                        self.wait_until = t + self.p['wait_s']
+                        self.waits += 1
+                        best = self.target
+                        self.maintains += 1
+                    else:
+                        self.replans += 1
+                else:
+                    self.replans += 1
+            else:
+                best = self.target
+                self.maintains += 1
+        return self._commit(t, best)
+
+    def _choose_legacy(self, t, position, histories, available):
+        if self.target is not None and self.mode == 'legacy_nearest':
+            return self.target
+        if t - self.last_select < self.p['decision_interval_s']:
+            return self.target
+        self.last_select = t
+        own = self._own(position)
+        cost = own / self.p['cost_speed_mps'] + self.durations + self.bias + self.penalty * self.foreign
+        unavailable = [k for k in range(len(self.jobs)) if k not in available]
+        for hist in histories.values():
+            latest = hist[-1][1]
+            pd = self._own(latest)
+            logits = -.08 * pd
+            if self.mode == 'legacy_trajectory' and len(hist) >= 2:
+                old = hist[0]
+                elapsed = max(.25, t - old[0])
+                progress = (self._own(old[1]) - pd) / elapsed
+                logits = 5 * progress - .08 * pd
+            logits[unavailable] = -1e6
+            if self.mode == 'legacy_position':
+                cost += 8 * (pd < own - .25).astype(float)
+            elif self.mode == 'legacy_trajectory':
+                weights = np.exp(logits - np.max(logits))
+                weights /= max(1e-9, weights.sum())
+                cost += 12 * weights * np.where(pd < own - .25, 1., .25)
+        best = min(available, key=lambda k: cost[k])
+        return self._commit(t, best)

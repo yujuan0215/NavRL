@@ -1,0 +1,19 @@
+# coordination_open_multi plus a private start delay per UAV (coordination.perturb).
+# An experiment perturbation, not a method: use it for robustness runs and
+# belief-model data, never for official benchmark numbers. Per-seed service
+# durations are passed separately (coordination/run_diverse.sh).
+defaults:
+  - coordination_open_multi
+  - _self_
+
+experiment:
+  allocator: coordination.perturb:create
+
+method:
+  coordination:
+    cost_speed_mps: 0.6
+    occupancy_mode: "off"
+    local_improvement: "off"
+  perturbation:
+    start_delay_max_s: 8.0
+    start_delay_uavs: all                  # all|one

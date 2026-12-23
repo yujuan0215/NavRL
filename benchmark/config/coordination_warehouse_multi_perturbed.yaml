@@ -1,0 +1,12 @@
+# Warehouse-multi with private start delays (research perturbation).
+defaults:
+  - coordination_warehouse_multi
+  - _self_
+
+experiment:
+  allocator: coordination.perturb:create
+
+method:
+  perturbation:
+    start_delay_max_s: 8.0
+    start_delay_uavs: all

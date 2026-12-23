@@ -1,0 +1,48 @@
+# Warehouse-multi coordination config (nominal A* distance, typed peer filtering).
+# Note: live execution with distance=nominal_astar requires platform mission_runner.py
+# to pass scenario.nominal_map as map_prior (currently hardcoded to None).
+defaults:
+  - sensor: reference
+  - scenario: warehouse_multi
+  - simulation: reference
+  - limits: reference
+  - rule: reference
+  - evaluation: reference
+  - information: reference
+  - _self_
+
+protocol: canonical
+
+experiment:
+  preset: warehouse_multi
+  allocator: coordination.allocator:create
+
+method:
+  speed: 0.6
+  coordination:
+    mode: none
+    frequency_hz: ${simulation.frequency}
+    deadline_s: ${scenario.max_episode_time_s}
+    distance: nominal_astar
+    stale_forecast: truncate
+    early_return: log_only
+    opening: partition
+    partition_penalty_s: 20.0
+    team_size: ${scenario.num_controlled_uavs}
+    plan_speed_mps: ${method.speed}
+    cost_speed_mps: 0.6
+    takeover: schedule
+    takeover_margin_s: 5.0
+    overdue_s: 15.0
+    peers: typed_peer_uav
+    occupancy_mode: "off"
+    clearance_m: 0.8
+    pre_arrival_s: 1.0
+    linger_s: 2.0
+    occupancy_penalty_s: 10.0
+    local_improvement: "off"
+    local_improvement_lambda_s: 10.0
+    local_improvement_max_iterations: 20
+    checkpoint: null
+    checkpoint_sha256: null
+    device: cpu
