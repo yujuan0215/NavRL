@@ -14,7 +14,7 @@ SLOTS = 5
 GOAL_NORM, CRUISE_Z, DEPTH_RANGE = 13.0, 1.2, 4.0
 VEL_SCALE, POS_SCALE, DIM_SCALE = 1.5, 4.0, 2.4
 NO_LOOK_HALF_DEG = 80.0
-EVAL_SEED_SETS = (range(10000, 10012), range(20000, 20200))   # shared seeds, held-out seeds (eval_s1.py)
+EVAL_SEED_SETS = (range(10000, 10012), range(20000, 20200), range(30000, 30400))   # shared, held-out, final (eval_s1.py)
 TRAIN_SEED_STRIDE = 10 ** 8                                     # run seed s draws episode seeds from (s+1)*1e8 on
 
 

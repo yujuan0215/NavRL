@@ -1,0 +1,9 @@
+# PPO schedule lock2400 (RQ1 7.24): as rq1_ppo/lock (s1_ppo, same code path in train_s1.train_mode), entropy schedule
+# stretched for 2400 iterations: 0.01 for iterations < 1200, then linear to 0.001 at iteration 2399.
+name: lock2400
+gamma: 0.997
+ent_start: 1200
+ent_stop: 2400
+ent_end: 1.0e-3
+logstd_min: -3.0
+logstd_max: -0.5

@@ -36,6 +36,7 @@ import run as shared_run          # noqa: E402  (shared benchmark/run.py, unmodi
 
 PPO = dict(lr=3e-4, gamma=0.99, lam=0.95, clip=0.2, vf=0.5, ent=0.01, epochs=4, minibatches=4)
 HEAD_UNLOCK = (100, 200)
+LOCK_PPO = ('lock', 'lock2400')     # rq1_ppo variants that use s1_ppo (gamma, entropy schedule, logstd projection)
 START_EDGES = (-6.5, -4.2, -1.9, 0.4, 2.7, 5.0)      # training start-x histogram bins (env_log start_x_hist)
 START_BASE_X = -6.5
 
@@ -61,9 +62,10 @@ def parse():
                    help='box speed variant (rq1_speed): frequency multipliers x k')
     p.add_argument('--train', choices=['base', 'rs', 'rstp', 'tp', 'rstpttc'], default='base',
                    help='training variant (rq1_train group); evaluation always uses base')
-    p.add_argument('--ppo', choices=['const', 'anneal', 'lock'], default='const',
+    p.add_argument('--ppo', choices=['const', 'anneal', *LOCK_PPO], default='const',
                    help='PPO schedule (rq1_ppo): anneal = lr and entropy coefficient fall linearly late in training; '
-                        'lock = gamma 0.997, entropy schedule, logstd projection')
+                        'lock = gamma 0.997, entropy schedule, logstd projection; lock2400 = lock with the '
+                        'entropy schedule over iterations 1200-2399')
     p.add_argument('--layout', choices=['canon', 'mirror', 'mix', 'jitter'], default='canon',
                    help='box layout (rq1_layout): mirror = box centres y negated; mix = 50%% of episodes mirrored; '
                         'jitter = middle-box centre y drawn per episode')
@@ -490,6 +492,7 @@ def train_mode(args, config, scenario):
     targs = train_args(args, args.output_dir)
     pc = config.rq1_ppo
     adam = torch.optim.Adam
+    assert pc.name == args.ppo and pc.name in ('const', 'anneal', *LOCK_PPO), f'rq1_ppo {pc.name}: no code path'
     if pc.name == 'anneal':
         # train.py unchanged: record the Adam it creates; at the start of each iteration set its lr and the args.ent
         # the loss reads. Before `start` both stay at the train.py defaults (identical to const).
@@ -512,7 +515,7 @@ def train_mode(args, config, scenario):
             vec.sched_state.update(lr=lr, ent_coef=targs.ent)
         vec.schedule = schedule
     proj = None
-    if pc.name == 'lock':
+    if pc.name in LOCK_PPO:
         # train.py unchanged: gamma via args.gamma; entropy coefficient via args.ent at the start of each iteration;
         # logstd projected to [logstd_min, logstd_max] after every Adam step (s1_ppo); lr stays 3e-4.
         import s1_ppo
@@ -527,7 +530,7 @@ def train_mode(args, config, scenario):
         vec.log_hook = lambda: dict(std=proj.std(), logstd=proj.logstd())
     ppo_meta = dict(PPO, gamma=targs.gamma, horizon=args.horizon, iters=args.iters, num_envs=args.num_envs,
                     seed=args.seed, save_every=args.save_every, schedule=pc.name)
-    if pc.name == 'lock':
+    if pc.name in LOCK_PPO:
         ppo_meta.update(ent_start=int(pc.ent_start), ent_stop=int(pc.ent_stop), ent_end=float(pc.ent_end),
                         logstd_project=[float(pc.logstd_min), float(pc.logstd_max)])
     meta = json.loads((args.output_dir / 'rq1_train.json').read_text())

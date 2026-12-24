@@ -1,0 +1,79 @@
+"""RQ1: merge the evaluation summaries of runs_lock/ (git-ignored) into small files for git (results/*.json), so the
+numbers in RESULTS.md can be checked without the server. No policy.pt, no trajectories.
+  ~/miniforge3/bin/python collect_results.py            # writes results/7.21.json, 7.22.json, 7.23.json
+Per evaluation: summary.json as written, plus from episodes.json (per seed set / condition): outcome counts, index of
+the box hit, end positions of timeouts and the outcome of every seed. Per training: settings, times, final std and
+50-iteration means of the training success."""
+import json
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+RUNS = HERE / 'runs_lock'
+P1, P2, P4 = 's1_pyawg4_h044_rstp_lock_s', 's1_pyawg4_h044_rstp_lock_mix_s0', 's1_pyawg4_h044_rstp_lock_sym_jitter_s0'
+BASE, BOB = ('_canon_eval', '_mirror_eval', '_shared'), ('_canon_bob_eval', '_mirror_bob_eval')
+MIDY = tuple(f'_midy_{k}_eval' for k in ('m0.3', 'm0.2', 'm0.1', 'p0.0', 'p0.2', 'p0.3'))
+GROUPS = {
+    '7.21': dict(train=[P1 + '0', P2], evals=[r + s for r in (P1 + '0', P2) for s in BASE]),
+    '7.22': dict(train=[P1 + '1', P1 + '2'], evals=[r + s for r in (P1 + '1', P1 + '2') for s in BASE], extra=['diag722_analysis.json']),
+    '7.23': dict(train=[P4], evals=[P4 + s for s in BASE + BOB + MIDY] + [P1 + '0' + s for s in BOB + MIDY] + [P2 + s for s in BOB]
+                 + ['chk723c_p1_canon'], extra=[P4 + '_judge.json']),
+}
+load = lambda p: json.loads(p.read_text())
+
+
+def rounded(x):
+    if isinstance(x, float):
+        return float(f'{x:.6g}')
+    if isinstance(x, dict):
+        return {k: rounded(v) for k, v in x.items()}
+    return [rounded(v) for v in x] if isinstance(x, list) else x
+
+
+def evaluation(d):
+    out = dict(summary=load(d / 'summary.json'))
+    meta = next(load(d / f) for f in ('rq1_eval.json', 'rq1_shared_eval.json') if (d / f).exists())
+    out['meta'] = {k: meta.get(k) for k in ('checkpoint', 'checkpoint_sha256', 'research_commit', 'shared_commit', 'layout', 'mid_y', 'bob_flip', 'rq1_policy')}
+    if (d / 'lock_summary.json').exists():
+        out['lock_summary'] = load(d / 'lock_summary.json')
+        out['episodes'] = [{k: e.get(k) for k in ('seed', 'mission_success', 'static_obstacle_collision', 'scripted_dynamic_obstacle_collision',
+                            'out_of_bounds', 'timeout', 'altitude_violation', 'contact_suspect', 'tumble', 'final_position')}
+                           for e in load(d / 'episodes.json')]
+        return out
+    groups = {}
+    for e in load(d / 'episodes.json'):
+        groups.setdefault(f"{e['set']}/{e['cond']}", []).append(e)
+    code = dict(success='S', shelf='F', box='B', oob='O', timeout='T')
+    out['episodes'] = {k: dict(outcomes=dict(Counter(e['outcome'] for e in E)),
+                               box_index={str(i): n for i, n in sorted(Counter(e['box_index'] for e in E if e['box_index'] is not None).items())},
+                               timeout_final_xy=[e['final'][:2] for e in E if e['outcome'] == 'timeout'], first_seed=E[0]['seed'],
+                               outcome_per_seed=''.join(code[e['outcome']] for e in E),
+                               mid_pass_per_seed=''.join({'left': 'L', 'right': 'R', None: '-'}[e['mid_pass']] for e in E) if 'mid_pass' in E[0] else None)
+                       for k, E in groups.items()}
+    return out
+
+
+def training(d):
+    m = load(d / 'rq1_train.json')
+    L = [json.loads(x) for x in open(next(d.glob('*/env_log.jsonl')))]
+    keys = [k for k in L[-1] if k.startswith('succ')]
+    mean = lambda k, a: (lambda v: sum(v) / len(v) if v else None)([r[k] for r in L[a:a + 50] if r.get(k) is not None])
+    return dict({k: m.get(k) for k in ('research_commit', 'research_dirty', 'shared_commit', 'cond', 'seed', 'ppo', 'train_wall_s', 'early_stop',
+                                       'final_std', 'final_logstd')}, iterations=len(L),
+                success_mean_per_50_iterations={k: [mean(k, a) for a in range(0, len(L), 50)] for k in keys})
+
+
+def main():
+    (HERE / 'results').mkdir(exist_ok=True)
+    for name, g in GROUPS.items():
+        out = dict(section=name, note='outcome_per_seed: S success, F shelf, B box, O out of bounds, T timeout (raw, seed order); '
+                   'mid_pass: side of the middle box when first passed, L = +y, R = -y, - = not passed',
+                   training={n: training(RUNS / n) for n in g['train']}, evaluations={n: evaluation(RUNS / n) for n in g['evals']},
+                   extra={n: load(RUNS / n) for n in g.get('extra', [])})
+        p = HERE / 'results' / f'{name}.json'
+        p.write_text(json.dumps(rounded(out), separators=(',', ':')).replace('},"', '},\n"') + '\n')
+        print(p.name, len(out['evaluations']), 'evaluations', p.stat().st_size // 1024, 'KB')
+
+
+if __name__ == '__main__':
+    main()

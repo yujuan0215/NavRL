@@ -4,7 +4,7 @@
 
 One environment per (seed, condition), deterministic mean action, GRU reset at the episode start, no auto-reset.
 The action variant and box height come from the checkpoint cfg. Seeds: shared = 10000-10011 (the benchmark's
-evaluation seeds), heldout = 20000-20199; training seeds start at 1e8 (s1_env.TRAIN_SEED_STRIDE), so both sets
+evaluation seeds), heldout = 20000-20199; final = 30000-30399 (7.24); training seeds start at 1e8 (s1_env.TRAIN_SEED_STRIDE), so both sets
 are outside training. --no-look-too adds a copy of every seed with the no_look counterfactual (slots outside
 +-80 deg of the goal direction removed; depth unchanged).
 Options (s1_evalopts.py, off by default): --alt-safety applies the altitude safety filter between the policy and
@@ -35,7 +35,8 @@ import s1_evalopts  # noqa: E402
 import s1_sym  # noqa: E402
 from s1_action import official  # noqa: E402
 
-SEED_SETS = {'shared': list(range(10000, 10012)), 'heldout': list(range(20000, 20200))}
+SEED_SETS = {'shared': list(range(10000, 10012)), 'heldout': list(range(20000, 20200)),
+             'final': list(range(30000, 30400))}
 
 
 def safety_mode(args):
