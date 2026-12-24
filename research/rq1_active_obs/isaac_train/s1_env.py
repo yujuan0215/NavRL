@@ -125,8 +125,9 @@ class _ScenarioDraw:
 # ---------------------------------------------------------------------------------------------- environment
 class RQ1S1Env(WarehouseEnv):
     def __init__(self, cfg, config, scenario, *, seeds=None, seed_base=None, reset_on_done=True, no_look=False,
-                 reward=None, mid_y=None):
-        """seeds: fixed list, one per env (evaluation, reset_on_done False; the torchrl env metaclass swallows an `auto_reset` keyword); seed_base: training seed stream; mid_y: evaluation only, fixed middle-box centre y (canon layout)."""
+                 reward=None, mid_y=None, bob_flip=False):
+        """seeds: fixed list, one per env (evaluation, reset_on_done False; the torchrl env metaclass swallows an `auto_reset` keyword); seed_base: training seed stream; mid_y: evaluation only, fixed middle-box centre y (canon layout);
+        bob_flip: evaluation only, every box's z amplitude negated (y / x motion, phases and frequencies unchanged)."""
         self.bench_config, self.mission_scenario = config, scenario
         self._geometry = box_geometry(config)
         self.planar = config.rq1_action.name in PLANAR
@@ -169,6 +170,10 @@ class RQ1S1Env(WarehouseEnv):
         self.vis_log = None             # list -> per-decision (N, K) box visibility of the acted-on observation
         self.reset_on_done, self.no_look = reset_on_done, no_look
         super().__init__(cfg)
+        self.bob_flip = bool(bob_flip)
+        if self.bob_flip:
+            assert seeds is not None, 'bob_flip: evaluation only'
+            self.box_amp[:, 2] = -self.box_amp[:, 2]
         from omni_drones.controllers import LeePositionController
 
         dev, N, K = self.device, self.num_envs, self._box_count
@@ -608,5 +613,5 @@ class RQ1S1Env(WarehouseEnv):
                     max_episode_time_s=self.t_max, train_variant=self.train_variant, random_start=self.random_start,
                     speed=self.bench_config.rq1_speed.name, speed_k=self.speed_k, speed_random=self.speed_random,
                     altitude_lock=self.alt_lock, layout=self.layout, mirror_prob=self.mirror_prob,
-                    mid_y_range=self.mid_range, mid_y=self.mid_y,
+                    mid_y_range=self.mid_range, mid_y=self.mid_y, bob_flip=self.bob_flip,
                     layout_seed_offset=LAYOUT_SEED_OFFSET if self.layout == 'mix' else None)

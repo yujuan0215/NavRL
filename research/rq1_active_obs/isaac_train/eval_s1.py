@@ -15,7 +15,8 @@ enable_lock_diag: per-tick z range, ticks over / under a box, detour |y| at x = 
 always on (evaluation only). --act-diag also writes actions.pt (per-decision policy mean action and the Lee velocity
 command of the decision's first tick, for the eval_s1 / run_s1_shared parity check).
 7.23: the policy class (rq1_policy plain | sym_y) comes from the checkpoint cfg (absent = plain); --mid-y Y fixes the
-middle box's centre y; every row has the side on which the drone first passed the middle box (mid_pass).
+middle box's centre y; every row has the side on which the drone first passed the middle box (mid_pass); --bob-flip negates
+every box's z amplitude (y / z of a box share one phase, so the bob otherwise tells canon from mirror).
 Writes episodes.json (one row per episode) and summary.json (per seed set and condition).
 """
 import argparse
@@ -59,6 +60,8 @@ def parse():
                    help='box layout (rq1_layout): canon, or mirror (every box centre y negated)')
     p.add_argument('--mid-y', type=float, default=None,
                    help='evaluation only: fixed centre y of the middle box (index 2); other boxes canonical')
+    p.add_argument('--bob-flip', action='store_true',
+                   help="evaluation only: negate every box's z amplitude (vertical bob in antiphase; default off)")
     p.add_argument('--act-diag', action='store_true', help='write per-decision actions / first-tick commands to actions.pt')
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--label', default='')
@@ -168,7 +171,7 @@ def main():
                 seeds=args.seeds, no_look_too=args.no_look_too, policy='deterministic mean action',
                 alt_safety=s1_evalopts.alt_safety_desc() if args.alt_safety else None, tick_diag=args.tick_diag,
                 safety_filter=s1_evalopts.safety_desc(safety_mode(args)), checkpoint_safety=cc.get('safety', 'none'),
-                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'), layout=args.layout, mid_y=args.mid_y,
+                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'), layout=args.layout, mid_y=args.mid_y, bob_flip=args.bob_flip,
                 rq1_policy=targs.policy, research_dirty=os.environ.get('RQ1_RESEARCH_DIRTY'),
                 checkpoint_layout=cc.get('layout', 'canon'), altitude_lock=cc.get('altitude_lock'),
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
@@ -180,7 +183,8 @@ def main():
         train_s1.shared_run.prepare_reference_imports(config)
         dev = 'cuda'
         no_look = torch.tensor([c == 'no_look' for c in conds], device=dev)
-        env = train_s1.build_env(targs, config, scenario, seeds=seeds, reset_on_done=False, no_look=no_look, mid_y=args.mid_y)
+        env = train_s1.build_env(targs, config, scenario, seeds=seeds, reset_on_done=False, no_look=no_look, mid_y=args.mid_y,
+                                 bob_flip=args.bob_flip)
         assert env.obs_dim == ckpt['obs_dim'] and env.act_dim == ckpt['act_dim'], 'checkpoint / env mismatch'
         Policy, _ = train_s1.load_trainer(HERE / 'train.py', {}, None)
         Policy = s1_sym.policy_class(Policy, targs.policy)
@@ -273,7 +277,8 @@ def main():
         summary['shelves'] = shelves
         summary['policy_std'] = policy_std
         summary['layout'] = dict(layout=args.layout, box_center_env0=(env.box_center_env[0] if env.box_center_env is not None
-                                                                     else env.box_center).tolist())
+                                                                     else env.box_center).tolist(),
+                                 box_amplitude=env.box_amp.tolist(), mid_y=args.mid_y, bob_flip=args.bob_flip)
         vmax_box = env.box_amp.norm(dim=-1)[None] * env.box_freq.abs()              # (N, K): max |v| = |A| f
         summary['box_speed'] = dict(speed_k=env.speed_k, max_mps=vmax_box.max(0).values.tolist(),
                                     mean_episode_max_mps=vmax_box.mean(0).tolist())
