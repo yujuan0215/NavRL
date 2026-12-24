@@ -1,6 +1,6 @@
 """RQ1: merge the evaluation summaries of runs_lock/ (git-ignored) into small files for git (results/*.json), so the
 numbers in RESULTS.md can be checked without the server. No policy.pt, no trajectories.
-  ~/miniforge3/bin/python collect_results.py            # writes results/7.21.json, 7.22.json, 7.23.json
+  ~/miniforge3/bin/python collect_results.py            # writes results/7.21.json ... 7.24.json (7.24: what exists so far)
 Per evaluation: summary.json as written, plus from episodes.json (per seed set / condition): outcome counts, index of
 the box hit, end positions of timeouts and the outcome of every seed. Per training: settings, times, final std and
 50-iteration means of the training success."""
@@ -19,6 +19,11 @@ GROUPS = {
     '7.23': dict(train=[P4], evals=[P4 + s for s in BASE + BOB + MIDY] + [P1 + '0' + s for s in BOB + MIDY] + [P2 + s for s in BOB]
                  + ['chk723c_p1_canon'], extra=[P4 + '_judge.json']),
 }
+L4 = 's1_pyawg4_h044_rstp_lock2400_sym_jitter_s'
+_ev = BASE + BOB + MIDY
+GROUPS['7.24'] = dict(train=[L4 + s for s in '012'], extra=['judge_724_seed0.json', 'judge_724_final.json'], partial=True,
+                      evals=[L4 + s + x for s in '012' for x in _ev + tuple(f'_it{k}_{l}_eval' for k in (1600, 2000) for l in ('canon', 'mirror'))]
+                      + [r + s + '_final' + x for r in (L4, P1) for s in '012' for x in _ev if x != '_shared'])
 load = lambda p: json.loads(p.read_text())
 
 
@@ -50,6 +55,11 @@ def evaluation(d):
                                outcome_per_seed=''.join(code[e['outcome']] for e in E),
                                mid_pass_per_seed=''.join({'left': 'L', 'right': 'R', None: '-'}[e['mid_pass']] for e in E) if 'mid_pass' in E[0] else None)
                        for k, E in groups.items()}
+    for k, E in groups.items():
+        if 'hit' in E[0]:           # --hit-diag evaluations (7.24): hits on the cross-aisle boxes
+            keys = ('kind', 'face', 'visible_s', 'first_seen_s', 'drone_speed', 'box_speed', 'speed_0p5s', 'drone_pos', 'box_pos')
+            out['episodes'][k]['hits_cross_boxes'] = [dict(seed=e['seed'], box=e['box_index'], **{q: e['hit'][q] for q in keys})
+                                                      for e in E if e['hit'] and e['box_index'] in (0, 1)]
     return out
 
 
@@ -66,6 +76,11 @@ def training(d):
 def main():
     (HERE / 'results').mkdir(exist_ok=True)
     for name, g in GROUPS.items():
+        if g.get('partial'):
+            done = {'train': 'rq1_train.json', 'evals': 'summary.json'}
+            g = {**{k: [n for n in g[k] if (RUNS / n / f).exists()] for k, f in done.items()}, 'extra': [n for n in g['extra'] if (RUNS / n).exists()]}
+            if not g['evals']:
+                continue
         out = dict(section=name, note='outcome_per_seed: S success, F shelf, B box, O out of bounds, T timeout (raw, seed order); '
                    'mid_pass: side of the middle box when first passed, L = +y, R = -y, - = not passed',
                    training={n: training(RUNS / n) for n in g['train']}, evaluations={n: evaluation(RUNS / n) for n in g['evals']},

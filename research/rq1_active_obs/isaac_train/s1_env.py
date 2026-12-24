@@ -204,6 +204,7 @@ class RQ1S1Env(WarehouseEnv):
         self.ep_k = torch.full((N,), self.speed_k, device=dev)
         self.ep_mirror = z(N, dtype=torch.bool)
         self.layout_draws = []          # mirror / mix: mirrored flag of every episode begun (training log)
+        self.hit_diag = None            # list -> evaluation: state of drone and box at every box collision (7.24)
         self.mid_draws = []             # jitter: middle-box centre y of every episode begun (training log)
         self.box_center_env = (None if self.layout == 'canon' and self.mid_y is None
                                else self.box_center.expand(N, K, 3).clone())
@@ -557,6 +558,12 @@ class RQ1S1Env(WarehouseEnv):
         ended = done.nonzero().squeeze(-1)
         if len(ended):
             self._record(ended, info, end_tick, end_pos)
+            if self.hit_diag is not None:
+                for i in ended.tolist():
+                    k = int(hit_box[i])
+                    if bool(box_c[i]):
+                        self.hit_diag.append(dict(env=i, box=k, drone_pos=end_pos[i].tolist(), drone_vel=end_vel[i].tolist(),
+                                                  box_pos=end_box[i, k].tolist(), box_vel=end_bvel[i, k].tolist()))
         if self.reset_on_done:
             self.reset_envs(ended)
         else:

@@ -15,7 +15,7 @@ enable_lock_diag: per-tick z range, ticks over / under a box, detour |y| at x = 
 always on (evaluation only). --act-diag also writes actions.pt (per-decision policy mean action and the Lee velocity
 command of the decision's first tick, for the eval_s1 / run_s1_shared parity check).
 7.23: the policy class (rq1_policy plain | sym_y) comes from the checkpoint cfg (absent = plain); --mid-y Y fixes the
-middle box's centre y; every row has the side on which the drone first passed the middle box (mid_pass); --bob-flip negates
+middle box's centre y; every row has the side on which the drone first passed the middle box (mid_pass); --hit-diag: collision_diag per box hit; --bob-flip negates
 every box's z amplitude (y / z of a box share one phase, so the bob otherwise tells canon from mirror).
 Writes episodes.json (one row per episode) and summary.json (per seed set and condition).
 """
@@ -63,6 +63,8 @@ def parse():
                    help='evaluation only: fixed centre y of the middle box (index 2); other boxes canonical')
     p.add_argument('--bob-flip', action='store_true',
                    help="evaluation only: negate every box's z amplitude (vertical bob in antiphase; default off)")
+    p.add_argument('--hit-diag', action='store_true',
+                   help='evaluation only: per box collision, visibility before it, velocities at impact, contact face (row["hit"])')
     p.add_argument('--act-diag', action='store_true', help='write per-decision actions / first-tick commands to actions.pt')
     p.add_argument('--output-dir', type=Path, required=True)
     p.add_argument('--label', default='')
@@ -144,6 +146,31 @@ def middle_pass(traj, i):
     return dict(mid_pass='left' if dy > 0 else 'right', mid_pass_dy=dy, mid_end_dy=None)
 
 
+STOPPED_MPS, FACE_WINDOW = 0.3, 5         # 7.24 definitions (RESULTS.md 7.24.1), fixed before the P4L training
+
+
+def collision_diag(traj, vis, row, h, dt):
+    """7.24: one box collision. visible_s: how long the box had been in every consecutive observation up to the last one
+    the policy acted on (0 = not in the last one); first_seen_s: time since it was first visible; speed_0p5s: drone path
+    length / time over the last 5 decisions; face: side of the padded box that was entered (x or y, smaller overlap);
+    kind: stopped (speed_0p5s < 0.3 m/s: hit while hovering), else drove_into_side (x face: the drone flew into the side
+    of a box moving along y) or swept (y face: moving drone, entered through the box's front / rear face)."""
+    i, b = row['env'], h['box']
+    n = int((traj[:, i, 6] > 0).sum())
+    v = vis[:n, i, b].tolist()
+    run = next((k for k, x in enumerate(reversed(v)) if not x), n)
+    first = v.index(True) if True in v else None
+    t_dec = 6 * dt
+    k0 = max(n - 1 - FACE_WINDOW, 0)
+    path = float((traj[k0 + 1:n, i, :2] - traj[k0:n - 1, i, :2]).norm(dim=-1).sum())
+    speed = path / max((row['ticks'] - 6 * (k0 + 1)) * dt, dt)
+    dx, dy = (abs(h['drone_pos'][j] - h['box_pos'][j]) for j in (0, 1))
+    face = 'x' if dx > dy else 'y'              # same half extents in x and y: the smaller overlap is the larger offset
+    kind = 'stopped' if speed < STOPPED_MPS else 'drove_into_side' if face == 'x' else 'swept'
+    return dict({k: x for k, x in h.items() if k != 'env'}, visible_s=run * t_dec, first_seen_s=None if first is None else (n - first) * t_dec,
+                drone_speed=math.hypot(*h['drone_vel'][:2]), box_speed=math.hypot(*h['box_vel'][:2]), speed_0p5s=speed, face=face, kind=kind)
+
+
 def main():
     args = parse()
     import torch
@@ -172,7 +199,7 @@ def main():
                 seeds=args.seeds, no_look_too=args.no_look_too, policy='deterministic mean action',
                 alt_safety=s1_evalopts.alt_safety_desc() if args.alt_safety else None, tick_diag=args.tick_diag,
                 safety_filter=s1_evalopts.safety_desc(safety_mode(args)), checkpoint_safety=cc.get('safety', 'none'),
-                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'), layout=args.layout, mid_y=args.mid_y, bob_flip=args.bob_flip,
+                speed=targs.speed, checkpoint_speed=cc.get('speed', 'k100'), layout=args.layout, mid_y=args.mid_y, bob_flip=args.bob_flip, hit_diag=args.hit_diag,
                 rq1_policy=targs.policy, research_dirty=os.environ.get('RQ1_RESEARCH_DIRTY'),
                 checkpoint_layout=cc.get('layout', 'canon'), altitude_lock=cc.get('altitude_lock'),
                 shared_commit=os.environ.get('NAVRL_SHARED_COMMIT'),
@@ -203,7 +230,9 @@ def main():
             hook = s1_evalopts.LeeHook(env.lee, env, diag=args.tick_diag, mode=safety_mode(args))
             env.lee = hook
         env.traj_log = []
-        if args.vis_diag:
+        if args.hit_diag:
+            env.hit_diag = []
+        if args.vis_diag or args.hit_diag:
             env.vis_log = []
             env.observe()       # recompute the first observation's packet with visibility on (same observation)
         h = pol.init_h(N, dev)
@@ -240,6 +269,11 @@ def main():
         rows = sorted((dict(r, set=sets[r['env']], cond=conds[r['env']], junctions=junction_looks(traj, r['env'], dec_dt),
                             **middle_pass(traj, r['env']))
                        for r in env.records), key=lambda r: r['env'])
+        if args.hit_diag:
+            vis = torch.stack(env.vis_log).cpu()
+            by_env = {h['env']: h for h in env.hit_diag}
+            for r in rows:
+                r['hit'] = collision_diag(traj, vis, r, by_env[r['env']], env.dt) if r['outcome'] == 'box' else None
         lo, hi = env._lows.cpu(), env._highs.cpu()
         xy = traj[..., None, :2]
         inside = ((xy >= lo[:, :2]) & (xy <= hi[:, :2])).all(-1).any(-1) & (traj[..., 6] > 0)
