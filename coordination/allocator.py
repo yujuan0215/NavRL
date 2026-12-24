@@ -43,7 +43,9 @@ DEFAULTS = dict(
     partition_penalty_s=20.0,           # 'partition': extra cost of a station on another UAV's route
     team_size=None,                     # needed by an opening: ${scenario.num_controlled_uavs}
     plan_speed_mps=None,                # team plan speed; None means cost_speed_mps
-    takeover='schedule',                # 'partition' only: 'schedule' or 'any'
+    takeover='schedule',                # 'partition' only: 'schedule', 'any' or 'expected_conflict'
+    ec_tau=0.2, ec_gain_s=5.0,          # expected_conflict: max P(owner first), min time gain
+    ec_sigma_schedule_s=6.0, ec_sigma_priv_s=1.0, ec_sigma_belief_s=3.0, ec_sigma_cv_s=2.0,
     takeover_margin_s=5.0, overdue_s=15.0,
     occupancy_mode='off',               # off | plan; plan applies to common opening schedule
     clearance_m=0.8, pre_arrival_s=1.0, linger_s=2.0, occupancy_penalty_s=10.0,
@@ -323,8 +325,9 @@ class CoordinationAllocator:
             opening=self.p['opening'],
             route=None if self.plan is None else [self.station_ids[k] for k in self.plan[self.identity - 1]],
             opening_target=None if c.opening_target is None else self.station_ids[c.opening_target],
-            takeover=self.p['takeover'], takeovers=c.takeovers, idle_decisions=c.idle,
-            gate_yields=getattr(c, 'gate_yields', 0), gate_holds=getattr(c, 'gate_holds', 0))
+            takeover=self.p['takeover'], mv_events=getattr(c, 'mv_events', 0), takeovers=c.takeovers, idle_decisions=c.idle,
+            gate_yields=getattr(c, 'gate_yields', 0), gate_holds=getattr(c, 'gate_holds', 0),
+            ec_lateness=getattr(c, 'ec_log', [])[-400:])
         if self.schedule_meta is not None:
             result.update(occupancy_schedule=self.schedule_meta)
         return result
@@ -368,6 +371,8 @@ class CoordinationAllocator:
         self.core = DecisionCore(
             self.p['mode'], xy, durations, view.base[:2], self.seed, self.identity - 1, self.p,
             self.predictor, plan=self.plan, schedule=schedule, map_prior=self.map_prior)
+        if self.p['opening'] != 'none':
+            self.core.team_bases = [np.asarray(b, float) for b in published_bases(self.p['team_size'])]
         if self.p['mode'] == 'privileged':
             self.predictor.bind(self.seed, self.identity - 1)
         if self.p['mode'] in ('belief_transformer', 'belief_v3') and self.predictor is not None:
@@ -405,6 +410,17 @@ class CoordinationAllocator:
         )
         if self.p['mode'] == 'belief_v3':
             self.predictor.push_ego(t, ego)
+        if self.p['takeover'] in ('expected_conflict_filter', 'expected_conflict_mem', 'expected_conflict_pubfilt', 'expected_conflict_pubmem', 'expected_conflict_mv'):
+            rows = _array(observation['dynamic']).astype(float)
+            dv = _array(observation['dynamic_valid']).astype(bool)
+            if object_type is not None:
+                dv = dv & (_array(object_type) == int(ObjectType.PEER_UAV))
+                org = _array(sensor_origin).astype(float)[:2]
+            else:
+                org = ego[:2]
+            self.core.obs_ego = ego
+            self.core.obs_dets = [org + rows[s_, :2] for s_ in np.flatnonzero(dv)]
+            self.core.obs_tracker = self.tracker
         decision_made = False
         sampled = False
         intent_station = NO_DECISION

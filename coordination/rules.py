@@ -45,7 +45,7 @@ def euclidean(a, b):
 
 
 OPENINGS = ('none', 'assignment', 'partition')
-TAKEOVERS = ('schedule', 'any')
+TAKEOVERS = ('schedule', 'any', 'expected_conflict', 'expected_conflict_filter', 'expected_conflict_mem', 'expected_conflict_pubfilt', 'expected_conflict_pubmem', 'expected_conflict_mv')  # xinti 2026-12-24/25
 
 
 def team_plan(bases_xy, stations_xy, durations, distance, speed):
@@ -656,13 +656,46 @@ class DecisionCore:
         #              before the owner's nominal arrival, or the station is
         #              overdue_s past its nominal completion. Otherwise hold.
         self.takeover = params.get('takeover', 'schedule')
+        self.ec_filter = self.takeover == 'expected_conflict_filter'
+        if self.ec_filter:
+            self.takeover = 'expected_conflict'
+        self.ec_mem = self.takeover == 'expected_conflict_mem'
+        if self.ec_mem:
+            self.takeover = 'expected_conflict'
+        self.ec_public = self.takeover in ('expected_conflict_pubfilt', 'expected_conflict_pubmem')
+        # xinti 2026-12-25: public filter + mutual-visibility evidence (pairwise common knowledge)
+        self.ec_mv = self.takeover == 'expected_conflict_mv'
+        if self.ec_mv:
+            self.ec_public, self.takeover = True, 'expected_conflict_pubfilt'
+        self.mv_events = 0
+        if self.takeover == 'expected_conflict_pubfilt':
+            self.ec_filter, self.takeover = True, 'expected_conflict'
+        if self.takeover == 'expected_conflict_pubmem':
+            self.ec_mem, self.takeover = True, 'expected_conflict'
+        self.mem = None
+        self.lfilt = None
+        self.obs_ego = None
+        self.obs_dets = []
+        self.obs_tracker = None
         if self.takeover not in TAKEOVERS:
             raise ValueError(f'coordination.takeover must be one of {TAKEOVERS}')
-        if self.opening == 'partition' and self.takeover == 'schedule' and schedule is None:
+        if self.opening == 'partition' and self.takeover in ('schedule', 'expected_conflict') and schedule is None:
             raise ValueError("takeover 'schedule' requires the common schedule times")
         self.arrive, self.finish = (np.asarray(schedule[0]), np.asarray(schedule[1])) if schedule else (None, None)
         self.plan_speed = float(params.get('plan_speed_mps') or params['cost_speed_mps'])
         self.idle = self.takeovers = 0
+        # expected_conflict takeover state (set by the allocator: published bases)
+        self.team_bases = None
+        self.owner = {}
+        if plan is not None:
+            for u, route in enumerate(plan):
+                for k in route:
+                    self.owner[int(k)] = u
+        self.identity = identity
+        self.ec_keep = None
+        self.ec_last = -100.0
+        self.ec_log = []          # (t, owner, lateness_s, sigma_s, source)
+        self.ec_takeover_checks = 0
 
     # ---------------------------------------------------------------- helpers
     def _own(self, position):
@@ -809,6 +842,241 @@ class DecisionCore:
                 keep.append(k)
         return keep
 
+    # ------------------------------------------- expected-conflict takeover
+    def _prior_xy(self, u, when):
+        """Nominal xy of teammate u at schedule time `when` (public plan only)."""
+        route = self.plan[u]
+        prev = np.asarray(self.team_bases[u][:2], float)
+        t_prev = 0.0
+        for k in route:
+            nxt = self.jobs[k]
+            a, f = float(self.arrive[k]), float(self.finish[k])
+            if when <= a:
+                alpha = min(1.0, max(0.0, (when - t_prev) / max(1e-6, a - t_prev)))
+                return prev + alpha * (nxt - prev)
+            if when <= f:
+                return nxt.copy()
+            prev, t_prev = nxt, f
+        return prev.copy()
+
+    def _phase_lateness(self, u, xy, t):
+        """Smallest schedule lag d >= 0 whose nominal position matches xy."""
+        lags = np.arange(0.0, t + 1e-6, 0.5)
+        if not len(lags):
+            return 0.0, np.inf
+        pts = np.array([self._prior_xy(u, t - d) for d in lags])
+        err = np.linalg.norm(pts - np.asarray(xy, float)[None], axis=1)
+        score = err + 0.02 * lags
+        i = int(np.argmin(score))
+        return float(lags[i]), float(err[i])
+
+    def _filter_init(self):
+        from .lateness_filter import LatenessFilter
+        knots, routes = {}, {}
+        for u, route in enumerate(self.plan):
+            if u == self.identity and not self.ec_public:
+                continue
+            base = np.asarray(self.team_bases[u][:2], float)
+            ts, xy = [0.0], [base]
+            for k in route:
+                ts += [float(self.arrive[k]), float(self.finish[k])]
+                xy += [self.jobs[k][:2], self.jobs[k][:2]]
+            if route:
+                ts.append(ts[-1] + float(np.abs(xy[-1] - base).sum()) / 0.45)
+                xy.append(base)
+            knots[u] = (np.array(ts), np.array(xy, float))
+            routes[u] = [(k, float(self.finish[k])) for k in route]
+        self.lfilt = LatenessFilter(knots, dt=float(self.p['sample_period_s']), routes=routes,
+                                    overdue_s=float(self.p['overdue_s']),
+                                    use_vision=0.0 if self.ec_public else 1.0)
+
+    def _filter_step(self, t, done):
+        if self.lfilt is None:
+            self._filter_init()
+        ego = self.obs_ego
+        if ego is None:
+            return
+        q = ego[3:7]
+        yaw = float(np.arctan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] ** 2 + q[3] ** 2)))
+        assigned = None
+        if self.mode == 'belief_v3' and self.obs_dets and self.obs_tracker is not None:
+            res = self.belief_v3 = self.predictor.predict(t, done)
+            if res is not None:
+                assigned = {}
+                vis = set(self.obs_tracker.visible)
+                ids = res['track_ids']
+                for r, u in enumerate(res['others']):
+                    j = int(np.argmax(res['pointer'][r]))
+                    if j < len(ids) and res['pointer'][r][j] > 0.5 and ids[j] in vis:
+                        tr = self.obs_tracker.tracks.get(ids[j])
+                        if tr is not None:
+                            assigned[u] = np.asarray(tr.position[:2], float)
+        self.lfilt.step(t, ego[:2], yaw, self.obs_dets, done, assigned)
+        if self.ec_mv:
+            self._mv_step(t, np.asarray(ego[:2], float), yaw)
+
+    def _mv_step(self, t, ego_xy, yaw):
+        """Mutual visibility -> pairwise common knowledge (xinti 2026-12-25).
+
+        If this UAV sees teammate u at close range (r < R) while itself standing inside
+        u's view cone (u's yaw taken as the shared nominal heading +X), then u almost
+        surely saw it too, and both know it. Both then fold the SAME encounter into
+        their public filter: u's position (here: the detection; at u: its own pose) and
+        this UAV's position (here: own pose; at u: its detection). Nothing else private
+        enters, so the two remain consistent with each other."""
+        import os
+        rmax = float(os.environ.get('NAVRL_MV_R', '1.5'))
+        half = np.radians(float(os.environ.get("NAVRL_MV_HALF_FOV", "80")))
+        lf = self.lfilt
+        sig = lf.sigma_m
+        me = self.identity
+        for z in self.obs_dets:
+            z = np.asarray(z, float)[:2]
+            rel = ego_xy - z
+            r = float(np.linalg.norm(rel))
+            if r >= rmax or abs(np.arctan2(rel[1], rel[0])) > half:
+                continue
+            best, bu = 0.0, None
+            for u in lf.move:
+                if u == me:
+                    continue
+                w = lf.move[u] + lf.stall[u]
+                lk = float(w @ np.exp(-0.5 * (np.linalg.norm(lf.positions(u, t) - z, axis=1) / sig) ** 2))
+                if lk > best:
+                    best, bu = lk, u
+            if bu is None or best < 1e-3:
+                continue
+            lf._update(bu, np.exp(-0.5 * (np.linalg.norm(lf.positions(bu, t) - z, axis=1) / sig) ** 2) + 1e-6)
+            lf._update(me, np.exp(-0.5 * (np.linalg.norm(lf.positions(me, t) - ego_xy, axis=1) / sig) ** 2) + 1e-6)
+            self.mv_events += 1
+
+    def _mem_step(self, t, done):
+        if self.mem is None:
+            from .mem_online import MemEstimator
+            self._filter_init()
+            owner = np.full(len(self.jobs), -1)
+            for u, r in enumerate(self.plan):
+                for k in r:
+                    owner[k] = u
+            self.mem = MemEstimator(self.lfilt.knots, owner, [float(self.finish[k]) for k in range(len(self.jobs))],
+                                    self.identity, public=self.ec_public)
+        if self.obs_ego is not None:
+            self.mem.push(t, self.obs_ego, self.obs_dets, done)
+
+    def _team_state(self, t, position, histories, done):
+        """{uav: (xy, lateness_s, sigma_s, source)} for every UAV, self included.
+
+        The estimate is the only thing that differs between arms; the claim rule
+        that consumes it is identical."""
+        p = self.p
+        out = {}
+        others = [u for u in range(len(self.plan)) if u != self.identity]
+        if self.ec_mem and self.mem is not None:
+            est = self.mem.estimate(t)
+            for u in others:
+                d = max(0.0, est[u])
+                out[u] = (self.lfilt.lag_xy(u, t, d), d, 2.0, 'mem')
+        elif self.ec_filter and self.lfilt is not None:
+            for u in others:
+                med, sd, _, _ = self.lfilt.estimate(u)
+                out[u] = (self.lfilt.lag_xy(u, t, med), med, sd, 'filter')
+        elif self.mode == 'privileged':
+            self.priv = self.predictor.teammates()
+            for u in others:
+                e = self.priv.get(u)
+                if e and e['hist']:
+                    xy = np.asarray(e['hist'][-1][1], float)
+                    d, _ = self._phase_lateness(u, xy, t)
+                    out[u] = (xy, d, float(p.get('ec_sigma_priv_s', 1.0)), 'truth')
+        elif self.mode == 'belief_v3':
+            res = self.belief_v3 = self.predictor.predict(t, done)
+            if res is not None:
+                for r, u in enumerate(res['others']):
+                    xy = np.asarray(res['mean'][r, 0, :2], float)
+                    d, err = self._phase_lateness(u, xy, t)
+                    out[u] = (xy, d, float(p.get('ec_sigma_belief_s', 3.0)) + err / self.plan_speed, 'belief')
+        elif self.mode == 'cv':
+            fits = []
+            for label, hist in histories.items():
+                if not hist:
+                    continue
+                age = t - hist[-1][0]
+                for u in others:
+                    d, err = self._phase_lateness(u, hist[-1][1], t)
+                    fits.append((err, u, label, d, age, np.asarray(hist[-1][1], float)))
+            used_u, used_l = set(), set()
+            for err, u, label, d, age, xy in sorted(fits, key=lambda x: x[:2]):
+                if u in used_u or label in used_l or err > 1.0:
+                    continue
+                used_u.add(u); used_l.add(label)
+                out[u] = (xy, d, float(p.get('ec_sigma_cv_s', 2.0)) + 0.5 * age, 'track')
+        for u in others:
+            if u not in out:
+                out[u] = (self._prior_xy(u, t), 0.0, float(p.get('ec_sigma_schedule_s', 6.0)), 'schedule')
+        if self.ec_public and (self.mem is not None or self.lfilt is not None):
+            u = self.identity
+            if self.mem is not None and self.ec_mem:
+                d = max(0.0, self.mem.estimate(t)[u])
+            else:
+                d = self.lfilt.estimate(u)[0]
+            out[u] = (self.lfilt.lag_xy(u, t, d), d, 0.0, 'public_self')
+            return out
+        own = np.asarray(position[:2], float)
+        d_own, _ = self._phase_lateness(self.identity, own, t)
+        out[self.identity] = (own, d_own, 0.0, 'self')
+        return out
+
+    def _claims(self, t, state, done):
+        """Greedy, identical on every UAV: station -> claimant.
+
+        Owners bid their (lateness-shifted) schedule ETA for each remaining own
+        station; a UAV whose own route is finished bids travel time + ec_gain_s
+        for any open station and may hold one claim. Lowest bid wins; ties by UAV
+        index. Overdue stations drop the owner's bid."""
+        gain = float(self.p.get('ec_gain_s', 5.0))
+        speed = self.plan_speed
+        open_k = [k for k in range(len(self.jobs)) if not done[k]]
+        bids = []
+        free = []
+        for u, route in enumerate(self.plan):
+            xy, d, _, _ = state[u]
+            rem = [k for k in route if not done[k]]
+            if not rem:
+                free.append(u)
+            for k in rem:
+                if t >= self.finish[k] + self.p['overdue_s']:  # symmetric: owners drop it too
+                    continue
+                travel = t + self.distance(xy, self.jobs[k]) / speed
+                bids.append((max(travel, float(self.arrive[k]) + d), u, k, True))
+        for u in free:
+            xy = state[u][0]
+            for k in open_k:
+                # no private stickiness: every UAV must be able to reproduce every bid
+                bids.append((t + self.distance(xy, self.jobs[k]) / speed + gain, u, k, False))
+        claim, busy = {}, set()
+        for eta, u, k, owner in sorted(bids, key=lambda b: (b[0], b[1], b[2])):
+            if k in claim or (not owner and u in busy):
+                continue
+            claim[k] = u
+            if not owner:
+                busy.add(u)
+        return claim
+
+    def _eligible_ec(self, t, position, histories, done, available):
+        """Stations this UAV claims under the shared greedy rule."""
+        if self.ec_keep is not None and t - self.ec_last < self.p['decision_interval_s']:
+            return [k for k in self.ec_keep if k in available]
+        self.ec_last = t
+        state = self._team_state(t, position, histories, np.asarray(done, bool))
+        for u, (xy, d, s, src) in state.items():
+            if u != self.identity:
+                self.ec_log.append((round(t, 2), u, round(d, 2), round(s, 2), src))
+        claim = self._claims(t, state, np.asarray(done, bool))
+        self.ec_takeover_checks += 1
+        keep = [k for k in available if claim.get(k) == self.identity]
+        self.ec_keep = list(keep)
+        return keep
+
     def _commit(self, t, best):
         if best != self.target:
             if self.foreign[best] > 0:
@@ -823,6 +1091,10 @@ class DecisionCore:
     # ----------------------------------------------------------------- choose
     def choose(self, t, position, histories, done):
         done = np.asarray(done, bool)
+        if self.ec_filter:
+            self._filter_step(t, done)
+        if self.ec_mem:
+            self._mem_step(t, done)
         if self._return_check(t, position, done):
             return None
         if self.target is not None and done[self.target]:
@@ -844,6 +1116,13 @@ class DecisionCore:
                 self.opening_target = first
                 self.last_select = t
                 return self._commit(t, first)
+        if self.opening == 'partition' and self.takeover == 'expected_conflict':
+            available = self._eligible_ec(t, position, histories, done, available)
+            if not available:
+                self.idle += 1
+                if self.target is not None:
+                    self.target = None
+                return None
         if self.opening == 'partition' and self.takeover == 'schedule':
             available = self._eligible(t, position, available)
             if not available:

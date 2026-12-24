@@ -258,7 +258,9 @@ class Recorder:
             perturbation = config.get('perturbation') or {}
             maximum = float(perturbation.get('start_delay_max_s', 8.0))
             which = perturbation.get('start_delay_uavs', 'all')
-            if not np.isfinite(maximum) or not 0 <= maximum <= 8.0:
+            import os  # xinti 2026-12-24: E5 D+L (one UAV late up to 60 s) opts in explicitly
+            limit = 120.0 if os.environ.get("NAVRL_E5_LONG_DELAY") == "1" else 8.0
+            if not np.isfinite(maximum) or not 0 <= maximum <= limit:
                 raise RuntimeError('recorded start_delay_max_s must be within 0..8 seconds')
             expected = start_delays(self.seed, self.n, maximum, which)
             if expected != start_delays(self.seed, self.n, maximum, which):

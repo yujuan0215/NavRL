@@ -22,7 +22,9 @@ from .allocator import create as create_inner
 from .gru_schema import AssignmentReason
 
 DURATION_CHOICES = (3.0, 5.0, 7.0)
-DEFAULTS = dict(start_delay_max_s=8.0, start_delay_uavs='all')   # 'all' or 'one'
+DEFAULTS = dict(start_delay_max_s=8.0, start_delay_uavs='all',   # 'all' or 'one'
+                # mid-route stall of one UAV (xinti 2026-12-24): hovers in place, then resumes
+                stall_max_s=0.0, stall_start_min_s=10.0, stall_start_max_s=30.0)
 
 
 def seed_durations(seed, count=12, choices=DURATION_CHOICES):
@@ -41,6 +43,17 @@ def start_delays(seed, team_size, maximum, which='all'):
     return [float(x) for x in delays]
 
 
+def stall_windows(seed, team_size, maximum, start_min, start_max):
+    """[(start_s, duration_s)] per UAV; exactly one UAV stalls when maximum > 0."""
+    if maximum <= 0:
+        return [(math.inf, 0.0)] * team_size
+    rng = np.random.default_rng([int(seed), 90001])
+    who = int(rng.integers(team_size))
+    start = float(rng.uniform(start_min, start_max))
+    duration = float(rng.uniform(0.5 * maximum, maximum))
+    return [(start, duration) if u == who else (math.inf, 0.0) for u in range(team_size)]
+
+
 class DelayedStart:
     def __init__(self, config):
         given = dict((config or {}).get('perturbation') or {})
@@ -51,22 +64,32 @@ class DelayedStart:
         self.p['start_delay_max_s'] = float(self.p['start_delay_max_s'])
         if not math.isfinite(self.p['start_delay_max_s']) or self.p['start_delay_max_s'] < 0:
             raise ValueError('perturbation.start_delay_max_s must be finite and >= 0')
+        for key in ('stall_max_s', 'stall_start_min_s', 'stall_start_max_s'):
+            self.p[key] = float(self.p[key])
+            if not math.isfinite(self.p[key]) or self.p[key] < 0:
+                raise ValueError(f'perturbation.{key} must be finite and >= 0')
+        if self.p['stall_start_min_s'] > self.p['stall_start_max_s']:
+            raise ValueError('perturbation.stall_start_min_s must not exceed stall_start_max_s')
         self.inner = create_inner(config)
         self.team_size = (config.get('coordination') or {}).get('team_size') or 4
         self.reset(seed=0, map_prior=None)
 
     def reset(self, *, seed, map_prior=None):
         self.inner.reset(seed=seed, map_prior=map_prior)
-        self.seed, self.calls, self.delay = int(seed), 0, None
+        self.seed, self.calls, self.delay, self.stall = int(seed), 0, None, None
 
     def __call__(self, view, observation):
         if self.delay is None:
             self.delay = start_delays(self.seed, int(self.team_size), self.p['start_delay_max_s'],
                                       self.p['start_delay_uavs'])[int(view.uav_id) - 1]
+            self.stall = stall_windows(self.seed, int(self.team_size), self.p['stall_max_s'],
+                                       self.p['stall_start_min_s'],
+                                       self.p['stall_start_max_s'])[int(view.uav_id) - 1]
         t = self.calls / self.inner.p['frequency_hz']
         self.calls += 1
         selection = self.inner(view, observation)
-        suppressed = t < self.delay and selection is not None
+        stalled = self.stall[0] <= t < self.stall[0] + self.stall[1]
+        suppressed = (t < self.delay or stalled) and selection is not None
         result = None if suppressed else selection
         tick = getattr(self.inner, 'last_tick_record', None)
         if tick is not None:
@@ -86,7 +109,9 @@ class DelayedStart:
     def stats(self):
         s = self.inner.stats()
         if s is not None:
-            s = {**s, 'start_delay_s': self.delay}
+            s = {**s, 'start_delay_s': self.delay,
+                 'stall_window_s': None if self.stall is None or not math.isfinite(self.stall[0])
+                 else list(self.stall)}
         return s
 
     def __getattr__(self, name):
