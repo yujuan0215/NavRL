@@ -18,12 +18,18 @@ sys.path.insert(0, str(RQ1))
 import train_s1  # noqa: E402
 
 src = inspect.getsource(train_s1.compose)
-src = src.replace("'scenario=warehouse_single'", "'scenario=open_single', 'scenario.num_scripted_obstacles=5'")
-src = src.replace("scenario.layout != 'warehouse'", "False")
+S1 = os.environ.get('SCENE') == 's1'     # SCENE=s1: her unmodified S1 (warehouse_single), only the altitude hold applies
+if not S1:
+    src = src.replace("'scenario=warehouse_single'", "'scenario=open_single', 'scenario.num_scripted_obstacles=5'")
+    src = src.replace("scenario.layout != 'warehouse'", "False")
 exec(src, train_s1.__dict__)
 
 code = (RQ1 / 'run_s1_shared.py').read_text()
-code = code.replace("scenario='warehouse_single'", "scenario='open_single'")
+if not S1:
+    code = code.replace("scenario='warehouse_single'", "scenario='open_single'")
+if os.environ.get('EVAL_SEEDS'):   # "a,b" -> seeds a..b inclusive (held-out evaluation)
+    lo, hi = (int(v) for v in os.environ['EVAL_SEEDS'].split(','))
+    code = code.replace("config.method.checkpoint = args.checkpoint", "config.evaluation.seeds = list(range(%d, %d)); config.method.checkpoint = args.checkpoint" % (lo, hi + 1), 1)
 hook = '''band, env_name = install(config, cc, args.output_dir, mode=mode)
         if os.environ.get('HOLD_Z'):
             import mission_runner

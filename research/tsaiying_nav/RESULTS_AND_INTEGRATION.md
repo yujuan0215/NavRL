@@ -59,3 +59,18 @@ Spec aligned to yujuan's `rq1_yaw` (a2 = rate 0.8 rad/s integrated per tick, tar
 interface has no yaw). S0: from the 10/12 checkpoint dev 8/12, test 10/12; from the junction checkpoint 0/12.
 S1 (warehouse_single), 0.8M decision steps from the 10/12 checkpoint: test 3/12 (best dev 4/12), training success ~6 %: not learned.
 Our policy on S1 without S1 training: 0/12 (yaw held), 2/12 (yaw A).
+
+## Update 2026-12-25: S2/S3 fixed-assignment, mixed and diverse-environment training (research side, nothing in shared files changed)
+
+Launchers added: `run_rq1_train_{s0,multi,mix,div}.py/.sh`, `run_rq1_train_div_docker.sh` (5060 docker), `rq1_multi.py` + `run_rq1_multi.py/.sh` (yujuan-format policy as per-UAV method with a per-UAV yaw target; optional `MIRROR=x|y|xy` and `SHELF_MOD=shift|remove|wide` generalization probes, evaluation only), `fixed_assignment.py` (UAV k serves station k, no allocation). Altitude is held at 1.2 m by the method (`HOLD_Z`), not by the shared interface.
+
+Evaluation = 12 seeds (10000-10011), hold 1.2 m, shared runner:
+
+| Policy (training) | S0 | S1 | S2 | S3 |
+|---|---|---|---|---|
+| open policy (S2-like, 3 fake peers) | 5/12 | 0/12 | 12/12 | 11/12 |
+| shelves policy (S3-like) | 4/12 | 0/12 | 12/12 | 0/12 |
+| mixed (S0-S3 modes) | 0/12 | 0/12 | 0/12 | 12/12 |
+| diverse env + heading reward 0.03, world frame (3000 it) | 2/12 | 0/12 | 12/12 | 12/12 |
+
+No single policy passes all four. S1 failures are timeouts: the UAV slows to 0.03-0.07 m/s at the entrance of the 1.6 m central aisle (cause not yet verified by an ablation). S2/S3 have no randomness, so 12/12 is one situation. Layouts are fixed in all training and evaluation (possible map memorisation); mirror / shifted-shelf probes are being run. A body-frame action/observation variant (`BODY=1`) is training on the 5060.
