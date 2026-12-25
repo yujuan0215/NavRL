@@ -45,6 +45,7 @@ class MultiController:
         if self.tick % self.decision_ticks == 0:
             packet = {k: obs[k][None] for k in ('ego', 'depth', 'dynamic', 'dynamic_valid')}
             goal = obs['goal'].float()
+            self.last_seen = [[round(x, 2) for x in row[:2]] for row in obs['dynamic'][obs['dynamic_valid'].bool()].tolist()]   # world-frame relative xy (log only)
             if BODY:       # observation in the drone's heading frame (matches training with BODY=1)
                 ego = packet['ego'].float().clone()
                 yw = yaw_of(ego[:, 3:7]); c, sn = yw.cos(), yw.sin()

@@ -14,18 +14,27 @@ from tensordict import TensorDict  # noqa: E402
 
 
 def _step(env, flight, ego, velocities):
-    if os.environ.get('DIAG_LOG'):
-        n = rq1_multi.INSTANCES[0].tick if rq1_multi.INSTANCES else 0
-        if n % 31 == 0:
-            with open(os.environ['DIAG_LOG'], 'a') as f:
-                f.write(json.dumps(dict(t=n, pos=[[round(x, 2) for x in p] for p in ego[0, :, :3].tolist()],
-                                        goal=[[round(x, 2) for x in c.last_goal] if hasattr(c, 'last_goal') else None for c in rq1_multi.INSTANCES])) + '\n')
-    ys = [c.target_yaw for c in rq1_multi.INSTANCES]
-    if len(ys) == ego.shape[1]:
-        yaw = torch.stack([y.reshape(()) for y in ys]).to(ego.device).float().reshape(1, -1, 1)
-        motors = flight(ego, target_vel=velocities, target_yaw=yaw)
-    else:
-        motors = flight(ego, target_vel=velocities)
+    # One controller per UAV is built every episode, so only the newest n belong to the running episode. (Until 2026-12-26
+    # the whole list was used: in the single-UAV scenes the yaw target was dropped from the second episode on.)
+    n_uav = ego.shape[1]
+    live = rq1_multi.INSTANCES[-n_uav:]
+    assert len(live) == n_uav, (len(live), n_uav)
+    tick = live[0].tick
+    if os.environ.get('DIAG_LOG') and tick % 31 == 0:
+        with open(os.environ['DIAG_LOG'], 'a') as f:
+            f.write(json.dumps(dict(t=tick, pos=[[round(x, 2) for x in p] for p in ego[0, :, :3].tolist()],
+                                    goal=[[round(x, 2) for x in c.last_goal] if hasattr(c, 'last_goal') else None for c in live])) + '\n')
+    if os.environ.get('HEAD_LOG') and tick % 6 == 1:      # right after a decision (controller tick is already advanced)
+        r = lambda v: [round(float(x), 3) for x in v]
+        boxes = env.dyn_obs_state[:, :3]
+        with open(os.environ['HEAD_LOG'], 'a') as f:
+            f.write(json.dumps(dict(t=tick, pos=[r(p) for p in ego[0, :, :3]], vel=[r(p) for p in ego[0, :, 7:10]],
+                                    yaw=r(rq1_multi.yaw_of(ego[0, :, 3:7])), cmd=[r(v) for v in velocities[0]],
+                                    w=[round(c.w, 3) for c in live], goal=[r(c.last_goal) for c in live],
+                                    box=[r(p) for p in boxes], bvel=[r(p) for p in env.dyn_obs_vel],
+                                    seen=[c.last_seen for c in live])) + '\n')
+    yaw = torch.stack([c.target_yaw.reshape(()) for c in live]).to(ego.device).float().reshape(1, -1, 1)
+    motors = flight(ego, target_vel=velocities, target_yaw=yaw)
     return env.step(TensorDict({'agents': {'action': motors}}, env.batch_size))['next']
 
 

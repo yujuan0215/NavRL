@@ -70,7 +70,24 @@ Evaluation = 12 seeds (10000-10011), hold 1.2 m, shared runner:
 |---|---|---|---|---|
 | open policy (S2-like, 3 fake peers) | 5/12 | 0/12 | 12/12 | 11/12 |
 | shelves policy (S3-like) | 4/12 | 0/12 | 12/12 | 0/12 |
-| mixed (S0-S3 modes) | 0/12 | 0/12 | 0/12 | 12/12 |
-| diverse env + heading reward 0.03, world frame (3000 it) | 2/12 | 0/12 | 12/12 | 12/12 |
+| mixed (S0-S3 modes) | 0/12 | 0/12 (fixed-goal launcher `run_rq1_s0.py`) | 0/12 | 12/12 |
+| diverse env + heading reward 0.03, world frame (3000 it) | 0/12 | 0/12 | 12/12 | 12/12 |
+| same, body frame (`BODY=1`, 3000 it) | 4/12 | 5/12 | 12/12 | 12/12 |
 
-No single policy passes all four. S1 failures are timeouts: the UAV slows to 0.03-0.07 m/s at the entrance of the 1.6 m central aisle (cause not yet verified by an ablation). S2/S3 have no randomness, so 12/12 is one situation. Layouts are fixed in all training and evaluation (possible map memorisation); mirror / shifted-shelf probes are being run. A body-frame action/observation variant (`BODY=1`) is training on the 5060.
+No single policy passes all four. S2/S3 have no randomness, so 12/12 is one situation. One training seed per variant.
+
+**Correction (2026-12-26).** Until this date `run_rq1_multi.py` dropped the yaw target from the second episode on in the single-UAV scenes (S0/S1); S2/S3 were not affected. The two diverse-env rows above are re-runs with the fixed launcher. Earlier S0/S1 numbers from `run_rq1_multi.sh` (including the `MIRROR`/`SHELF_MOD` probes on S1) are invalid.
+
+Heading analysis (`HEAD_LOG=1`, `analyze_heading.py`; sensor FOV +-80 deg; samples with speed > 0.2 m/s):
+
+| Version, scene | median angle (velocity, heading) | moving out of view | failures |
+|---|---|---|---|
+| world S0 | 30 deg | 23% | 10 timeouts, 2 cube |
+| world S1 | 33 deg | 5% | 12 timeouts |
+| body S0 | 16 deg | 1% | 8 cube |
+| body S1 | 19 deg | 6% | 7 cube |
+| world S2 / S3 | 84 / 83 deg | 53% / 53% | none |
+| body S2 / S3 | 56 / 56 deg | 37% / 37% | none |
+
+- World frame: the UAV turns to about 100 deg from +x and stops (S1 at x = -5.2, S0 mostly at x = -4 to -2). S1 without cubes still fails 12/12, so neither the shelves nor the cubes are needed for the stall.
+- Body frame: S1 without cubes passes 12/12. Of the 15 cube collisions, 13 had the cube in view at impact and 10 were with the middle cube (index 2).
