@@ -3,7 +3,7 @@
 #   [HOLD_Z=1.2] bash run_rq1_multi.sh OUTDIR CHECKPOINT open|warehouse|s0|s1 [extra run.py args]
 set -euo pipefail
 OUT=${1:?}; CKPT=$(readlink -f "${2:?}"); SC=${3:?open|warehouse}; shift 3
-ROOT=${NAVRL_SHARED_ROOT:-$HOME/tsaiying-nav/stage}; FLAT=$HOME/tsaiying-nav/rq1/flat
+ROOT=${NAVRL_SHARED_ROOT:-$HOME/tsaiying-nav/stage}; FLAT=${RQ1_FLAT_DIR:-$HOME/tsaiying-nav/rq1/flat}
 cp "$(dirname "${BASH_SOURCE[0]}")/rq1_multi.py" "$(dirname "${BASH_SOURCE[0]}")/run_rq1_multi.py" $FLAT/
 case $SC in
   open|warehouse) SCARGS="--scenario ${SC}_multi --override scenario.num_stations=4 --override scenario.station_service_durations_s=[0,0,0,0] --allocator research.tsaiying_nav.fixed_assignment:create";;

@@ -10,7 +10,7 @@ import torch
 from s1_adapter import load_policy
 from s1_obs import DECISION_TICKS, pack_observation, wrap, yaw_of
 
-BODY = os.environ.get('BODY') == '1'
+BODY = os.environ.get('BODY') == '1'      # older checkpoints; newer ones carry cfg['frame'] = 'heading'
 INSTANCES = []
 
 
@@ -27,6 +27,9 @@ class MultiController:
         self.vmax, self.vzmax = float(config['vmax']), float(config['vzmax'])
         self.wmax, self.lead = float(cfg.get('yaw_rate_max') or 0.0), cfg.get('yaw_lead_max')
         self.dt = 1.0 / float(config['physics_hz'])
+        self.body = BODY or cfg.get('frame') == 'heading'
+        self.planar = str(cfg.get('action', '')).startswith('planar_yaw')       # 3-d action (vx, vy, yaw rate) + altitude lock
+        self.lock = cfg.get('altitude_lock') if self.planar else None
         self.hold_z = float(os.environ['HOLD_Z']) if os.environ.get('HOLD_Z') else None
         INSTANCES.append(self)
         del INSTANCES[:-4]
@@ -46,7 +49,7 @@ class MultiController:
             packet = {k: obs[k][None] for k in ('ego', 'depth', 'dynamic', 'dynamic_valid')}
             goal = obs['goal'].float()
             self.last_seen = [[round(x, 2) for x in row[:2]] for row in obs['dynamic'][obs['dynamic_valid'].bool()].tolist()]   # world-frame relative xy (log only)
-            if BODY:       # observation in the drone's heading frame (matches training with BODY=1)
+            if self.body:       # observation in the drone's heading frame (matches training with BODY=1)
                 ego = packet['ego'].float().clone()
                 yw = yaw_of(ego[:, 3:7]); c, sn = yw.cos(), yw.sin()
                 ego[:, 7:10] = _rot(ego[:, 7:10], c, sn)
@@ -60,15 +63,19 @@ class MultiController:
             mu, _, self.h = self.policy.step(x, self.h, self.first)
             self.first = torch.zeros_like(self.first)
             a = mu[0].clamp(-1, 1)
+            if self.planar:
+                a = torch.stack([a[0], a[1], torch.zeros_like(a[0]), a[2]])
             self.velocity = torch.cat([a[:2] * self.vmax, a[2:3] * self.vzmax])
-            if BODY:       # body-frame command -> world frame (heading at the decision)
+            if self.body:       # body-frame command -> world frame (heading at the decision)
                 yw0 = yaw_of(obs['ego'][3:7].float()[None])[0]
                 self.velocity = torch.stack([yw0.cos() * self.velocity[0] - yw0.sin() * self.velocity[1],
                                              yw0.sin() * self.velocity[0] + yw0.cos() * self.velocity[1], self.velocity[2]])
             self.w = float(a[3]) * self.wmax
         self.last_goal = obs['goal'].float().tolist()
         v = self.velocity.clone()
-        if self.hold_z is not None:
+        if self.lock is not None:
+            v[2] = (self.lock['gain'] * (self.lock['z'] - obs['ego'][2].float())).clamp(-self.lock['vmax'], self.lock['vmax'])
+        elif self.hold_z is not None:
             v[2] = (1.5 * (self.hold_z - obs['ego'][2].float())).clamp(-self.vzmax, self.vzmax)
         target = self.target_yaw + self.w * self.dt
         if self.lead is not None:
