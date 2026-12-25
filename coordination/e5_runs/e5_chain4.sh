@@ -1,0 +1,3 @@
+cd /workspace/xinti-wm-fix-20261223
+E5_PROFILE=research_360 E5_ENV=open bash e5_run_l5.sh /workspace/xinti-wm-fix-20261223/e5/e1_360 "ppsf" "30000 30001 30002 30003 30004 30005 30006 30007 30008 30009 30010 30011 30012 30013 30014 30015 30016 30017 30018 30019" "D+L"
+E5_ENV=warehouse E5_METHOD=coordination.goal_controller_v2:create bash e5_run_l5.sh /workspace/xinti-wm-fix-20261223/e5/wh_l5 "ppsf" "30000 30001 30002 30003 30004 30005 30006 30007 30008 30009 30010 30011 30012 30013 30014 30015 30016 30017 30018 30019" "D+L"

@@ -32,3 +32,4 @@ if states:
 import numpy as _np
 sp = [max(v[u] for v in vals.values() if True) - min(v[u] for v in vals.values()) for vals in states.values() for u in range(4)]
 print("mean spread", _np.mean(sp), "frac>2s", _np.mean(_np.array(sp) > 2), "mv_events", [c.mv_events for c in cores])
+print("veto", [getattr(c, "veto_count", 0) for c in cores])

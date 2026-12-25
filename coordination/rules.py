@@ -45,7 +45,7 @@ def euclidean(a, b):
 
 
 OPENINGS = ('none', 'assignment', 'partition')
-TAKEOVERS = ('schedule', 'any', 'expected_conflict', 'expected_conflict_filter', 'expected_conflict_mem', 'expected_conflict_pubfilt', 'expected_conflict_pubmem', 'expected_conflict_mv')  # xinti 2026-12-24/25
+TAKEOVERS = ('schedule', 'any', 'expected_conflict', 'expected_conflict_filter', 'expected_conflict_mem', 'expected_conflict_pubfilt', 'expected_conflict_pubmem', 'expected_conflict_mv', 'expected_conflict_schedpub', 'expected_conflict_pubselfpriv', 'expected_conflict_pubveto', 'expected_conflict_filter_selfpub', 'expected_conflict_mem_selfpub')  # xinti 2026-12-24/25
 
 
 def team_plan(bases_xy, stations_xy, durations, distance, speed):
@@ -656,6 +656,10 @@ class DecisionCore:
         #              before the owner's nominal arrival, or the station is
         #              overdue_s past its nominal completion. Otherwise hold.
         self.takeover = params.get('takeover', 'schedule')
+        self.ec_selfpub = self.takeover in ('expected_conflict_filter_selfpub', 'expected_conflict_mem_selfpub')
+        if self.ec_selfpub:
+            self.takeover = self.takeover.replace('_selfpub', '')
+        self.lfilt_self = None
         self.ec_filter = self.takeover == 'expected_conflict_filter'
         if self.ec_filter:
             self.takeover = 'expected_conflict'
@@ -668,6 +672,17 @@ class DecisionCore:
         if self.ec_mv:
             self.ec_public, self.takeover = True, 'expected_conflict_pubfilt'
         self.mv_events = 0
+        self.ec_schedpub = self.takeover == 'expected_conflict_schedpub'
+        if self.ec_schedpub:
+            self.takeover = 'expected_conflict'
+        self.ec_veto = self.takeover == 'expected_conflict_pubveto'
+        if self.ec_veto:
+            self.ec_public, self.takeover = True, 'expected_conflict_pubfilt'
+        self.lfilt_priv = None
+        self.veto_count = 0
+        self.ec_selfpriv = self.takeover == 'expected_conflict_pubselfpriv'
+        if self.ec_selfpriv:
+            self.ec_public, self.takeover = True, 'expected_conflict_pubfilt'
         if self.takeover == 'expected_conflict_pubfilt':
             self.ec_filter, self.takeover = True, 'expected_conflict'
         if self.takeover == 'expected_conflict_pubmem':
@@ -886,6 +901,20 @@ class DecisionCore:
                 xy.append(base)
             knots[u] = (np.array(ts), np.array(xy, float))
             routes[u] = [(k, float(self.finish[k])) for k in route]
+        if getattr(self, 'ec_selfpub', False) and self.lfilt_self is None:
+            me = self.identity
+            base = np.asarray(self.team_bases[me][:2], float)
+            ts, xy = [0.0], [base]
+            for k in self.plan[me]:
+                ts += [float(self.arrive[k]), float(self.finish[k])]
+                xy += [self.jobs[k][:2], self.jobs[k][:2]]
+            if self.plan[me]:
+                ts.append(ts[-1] + float(np.abs(xy[-1] - base).sum()) / 0.45)
+                xy.append(base)
+            self.lfilt_self = LatenessFilter({me: (np.array(ts), np.array(xy, float))},
+                                             dt=float(self.p['sample_period_s']),
+                                             routes={me: [(k, float(self.finish[k])) for k in self.plan[me]]},
+                                             overdue_s=float(self.p['overdue_s']), use_vision=0.0)
         self.lfilt = LatenessFilter(knots, dt=float(self.p['sample_period_s']), routes=routes,
                                     overdue_s=float(self.p['overdue_s']),
                                     use_vision=0.0 if self.ec_public else 1.0)
@@ -914,6 +943,14 @@ class DecisionCore:
         self.lfilt.step(t, ego[:2], yaw, self.obs_dets, done, assigned)
         if self.ec_mv:
             self._mv_step(t, np.asarray(ego[:2], float), yaw)
+        if getattr(self, 'ec_veto', False):
+            if self.lfilt_priv is None:
+                from .lateness_filter import LatenessFilter
+                kn = {u: v for u, v in self.lfilt.knots.items() if u != self.identity}
+                rt = {u: v for u, v in self.lfilt.routes.items() if u != self.identity}
+                self.lfilt_priv = LatenessFilter(kn, dt=float(self.p['sample_period_s']), routes=rt,
+                                                 overdue_s=float(self.p['overdue_s']), use_vision=1.0)
+            self.lfilt_priv.step(t, ego[:2], yaw, self.obs_dets, done, None)
 
     def _mv_step(self, t, ego_xy, yaw):
         """Mutual visibility -> pairwise common knowledge (xinti 2026-12-25).
@@ -971,6 +1008,9 @@ class DecisionCore:
         p = self.p
         out = {}
         others = [u for u in range(len(self.plan)) if u != self.identity]
+        if getattr(self, 'ec_schedpub', False):
+            return {u: (self._prior_xy(u, t), 0.0, float(p.get('ec_sigma_schedule_s', 6.0)), 'schedule_all')
+                    for u in range(len(self.plan))}
         if self.ec_mem and self.mem is not None:
             est = self.mem.estimate(t)
             for u in others:
@@ -1013,13 +1053,18 @@ class DecisionCore:
         for u in others:
             if u not in out:
                 out[u] = (self._prior_xy(u, t), 0.0, float(p.get('ec_sigma_schedule_s', 6.0)), 'schedule')
-        if self.ec_public and (self.mem is not None or self.lfilt is not None):
+        if self.ec_public and not getattr(self, 'ec_selfpriv', False) and (self.mem is not None or self.lfilt is not None):
             u = self.identity
             if self.mem is not None and self.ec_mem:
                 d = max(0.0, self.mem.estimate(t)[u])
             else:
                 d = self.lfilt.estimate(u)[0]
             out[u] = (self.lfilt.lag_xy(u, t, d), d, 0.0, 'public_self')
+            return out
+        if getattr(self, 'ec_selfpub', False) and self.lfilt_self is not None:
+            u = self.identity
+            d = self.lfilt_self.estimate(u)[0]
+            out[u] = (self.lfilt_self.lag_xy(u, t, d), d, 0.0, 'public_self')
             return out
         own = np.asarray(position[:2], float)
         d_own, _ = self._phase_lateness(self.identity, own, t)
@@ -1074,6 +1119,19 @@ class DecisionCore:
         claim = self._claims(t, state, np.asarray(done, bool))
         self.ec_takeover_checks += 1
         keep = [k for k in available if claim.get(k) == self.identity]
+        if getattr(self, 'ec_veto', False) and self.lfilt_priv is not None:
+            priv = {}
+            for u in state:
+                if u == self.identity:
+                    own = np.asarray(position[:2], float)
+                    priv[u] = (own, self._phase_lateness(u, own, t)[0], 0.0, 'self')
+                else:
+                    med = self.lfilt_priv.estimate(u)[0]
+                    priv[u] = (self.lfilt_priv.lag_xy(u, t, med), med, 0.0, 'private')
+            pclaim = self._claims(t, priv, np.asarray(done, bool))
+            vetoed = [k for k in keep if pclaim.get(k) != self.identity]
+            self.veto_count += len(vetoed)
+            keep = [k for k in keep if k not in vetoed]
         self.ec_keep = list(keep)
         return keep
 
@@ -1095,6 +1153,8 @@ class DecisionCore:
             self._filter_step(t, done)
         if self.ec_mem:
             self._mem_step(t, done)
+        if getattr(self, 'ec_selfpub', False) and self.lfilt_self is not None:
+            self.lfilt_self.step(t, position[:2], 0.0, [], done, None)
         if self._return_check(t, position, done):
             return None
         if self.target is not None and done[self.target]:

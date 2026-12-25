@@ -86,5 +86,20 @@ The public run stays in sync and completes. Script: `viz_consensus.py`.
 
 ## Code
 `lateness_filter.py`, `mem_*.py`, `kfpf_eval.py`, `calib.py`, `wh_sched.py`, `viz_consensus.py`;
-takeovers `expected_conflict_{filter,mem,pubfilt,pubmem,mv}` in `rules.py` / `allocator.py`;
+takeovers `expected_conflict_{filter,mem,pubfilt,pubmem,mv,schedpub,pubselfpriv,pubveto,filter_selfpub,mem_selfpub}` in `rules.py` / `allocator.py`;
 launchers and analysis in `e5_runs/`.
+
+## Update (2026-12-25 morning): self-estimate ablation
+Full Chinese write-up: [`SUMMARY_zh.md`](SUMMARY_zh.md). Figure: `../figures/consistency_vs_success.png`.
+
+Open D+L, 40 seeds (30000-30039), mission success:
+
+|  | self = public | self = private |
+|---|---|---|
+| teammates = public | pubfe 28 | pspe 13 |
+| teammates = private vision | ppsf 26 | filte 13 |
+
+ppsf vs filte 13-0 (McNemar p~2e-4); pspe and filte succeed on identical seeds.
+schpe (everyone assumes zero lag) 28/40 = pubfe; prive (truth) 21/40 < pubfe (p=0.039).
+D+F 20 seeds same direction (pspe vs pubfe 0-7, p=0.016). Warehouse: all arms 9-13/20, n.s.
+Arms: schpe=`schedpub`, pspe=`pubselfpriv`, pvfe=`pubveto`, ppsf/ppsm=`filter_selfpub`/`mem_selfpub`, mvfe=`mv` (360 deg).

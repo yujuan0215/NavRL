@@ -325,7 +325,7 @@ class CoordinationAllocator:
             opening=self.p['opening'],
             route=None if self.plan is None else [self.station_ids[k] for k in self.plan[self.identity - 1]],
             opening_target=None if c.opening_target is None else self.station_ids[c.opening_target],
-            takeover=self.p['takeover'], mv_events=getattr(c, 'mv_events', 0), takeovers=c.takeovers, idle_decisions=c.idle,
+            takeover=self.p['takeover'], mv_events=getattr(c, 'mv_events', 0), veto_count=getattr(c, 'veto_count', 0), takeovers=c.takeovers, idle_decisions=c.idle,
             gate_yields=getattr(c, 'gate_yields', 0), gate_holds=getattr(c, 'gate_holds', 0),
             ec_lateness=getattr(c, 'ec_log', [])[-400:])
         if self.schedule_meta is not None:
@@ -410,7 +410,7 @@ class CoordinationAllocator:
         )
         if self.p['mode'] == 'belief_v3':
             self.predictor.push_ego(t, ego)
-        if self.p['takeover'] in ('expected_conflict_filter', 'expected_conflict_mem', 'expected_conflict_pubfilt', 'expected_conflict_pubmem', 'expected_conflict_mv'):
+        if self.p['takeover'] in ('expected_conflict_filter', 'expected_conflict_mem', 'expected_conflict_pubfilt', 'expected_conflict_pubmem', 'expected_conflict_mv', 'expected_conflict_pubselfpriv', 'expected_conflict_pubveto', 'expected_conflict_filter_selfpub', 'expected_conflict_mem_selfpub'):
             rows = _array(observation['dynamic']).astype(float)
             dv = _array(observation['dynamic_valid']).astype(bool)
             if object_type is not None:
