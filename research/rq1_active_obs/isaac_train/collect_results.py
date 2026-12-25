@@ -60,6 +60,8 @@ def evaluation(d):
             keys = ('kind', 'face', 'visible_s', 'first_seen_s', 'drone_speed', 'box_speed', 'speed_0p5s', 'drone_pos', 'box_pos')
             out['episodes'][k]['hits_cross_boxes'] = [dict(seed=e['seed'], box=e['box_index'], **{q: e['hit'][q] for q in keys})
                                                       for e in E if e['hit'] and e['box_index'] in (0, 1)]
+            out['episodes'][k]['shelf_final_xy'] = [e['final'][:2] for e in E if e['outcome'] == 'shelf']
+            out['episodes'][k]['middle_box_final_xy'] = [e['final'][:2] for e in E if e['outcome'] == 'box' and e['box_index'] == 2]
     return out
 
 
