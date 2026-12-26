@@ -13,7 +13,8 @@ case $SC in
     if [[ ${ALLOC:=random} == random ]]; then A+=(--allocator research.tsaiying_nav.random_assignment:create); else
       A+=(--allocator coordination.allocator:create --override $C.frequency_hz=62 --override $C.deadline_s=120
           --override $C.early_return=log_only --override $C.team_size=4)
-      [[ $SC == warehouse12 ]] && A+=(--override information.map_prior=true --override $C.distance=nominal_astar)
+      # A* distances also in the open scene: their default grid distance has no router there and fails in _return_check
+      A+=(--override information.map_prior=true --override $C.distance=nominal_astar)
       case $ALLOC in
         nearest) A+=(--override $C.mode=none --override $C.opening=none);;
         partition) A+=(--override $C.mode=none --override $C.opening=partition);;
