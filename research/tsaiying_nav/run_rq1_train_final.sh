@@ -31,7 +31,7 @@ exec timeout --kill-after=20s "${TIMEOUT:-172800}" docker run --rm --pull=never 
     -e ACCEPT_EULA=Y -e PRIVACY_CONSENT=Y -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=all \
     -e VK_DRIVER_FILES=/etc/vulkan/icd.d/nvidia_icd.json -e MIN_DRIVER_VERSION=570.169 \
     -e OMNI_SERVER=https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1 \
-    -e "LAB_SOURCES=$lab" -e HEAD_W="${HEAD_W:-0.03}" \
+    -e "LAB_SOURCES=$lab" -e HEAD_W="${HEAD_W:-0.03}" -e RESUME="${RESUME:-}" -e RESUME_IT="${RESUME_IT:-0}" \
     --mount "type=bind,src=$LAB,dst=/workspace/IsaacLab,readonly" \
     --mount "type=bind,src=$BASE/stage,dst=/workspace/NavRL,readonly" \
     --mount "type=bind,src=$BASE/flat,dst=/flat,readonly" --mount "type=bind,src=$OUT,dst=/outputs" \

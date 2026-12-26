@@ -391,7 +391,7 @@ def build_env(args, config, scenario, **k):
 
 def flush(self):
     recs = self.env.records
-    row = dict(it=self.n // self.horizon - 1, goal_changes=self.env.n_changes)
+    row = dict(it=self.n // self.horizon - 1 + RESUME_IT, goal_changes=self.env.n_changes)
     self.env.n_changes = 0
     for m in ('cube_wh', 'cube_open', 'peer_wh', 'peer_open'):
         r = [x['outcome'] for x in recs if x['mode'] == m]
@@ -408,6 +408,26 @@ def flush(self):
 
 
 train_s1.build_env, train_s1.VecEnv.flush = build_env, flush
+
+# RESUME=policy_itK.pt RESUME_IT=K : continue an interrupted run (weights and entropy schedule; Adam's moments restart). Pass --iters 2400 - K.
+RESUME, RESUME_IT = os.environ.get('RESUME'), int(os.environ.get('RESUME_IT') or 0)
+if RESUME:
+    import s1_ppo
+    import torch
+    _Proj, _ent_at = s1_ppo.LogstdProjection, s1_ppo.ent_at
+
+    class ResumeProjection(_Proj):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+
+            class ResumedPolicy(self.policy_cls):
+                def __init__(self, *a, **k):
+                    super().__init__(*a, **k)
+                    self.load_state_dict(torch.load(RESUME, map_location='cpu', weights_only=False)['state'])
+                    print(f'RESUMED {RESUME} at iteration {RESUME_IT}', flush=True)
+            self.policy_cls = ResumedPolicy
+    s1_ppo.LogstdProjection = ResumeProjection
+    s1_ppo.ent_at = lambda it, pc, ent0=0.01: _ent_at(it + RESUME_IT, pc, ent0)
 train_s1.checkpoint_cfg = lambda env, args: dict(_cfg(env, args), frame='heading')
 if 'check' in sys.argv[1:2]:
     import check_final
