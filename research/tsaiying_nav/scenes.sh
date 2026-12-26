@@ -5,9 +5,7 @@
 #       partition  their common opening schedule                  gru        their GRU world model (needs WM_CKPT)
 #   s0 | s1 | s0nomid | s1nomid   5 cubes in the open / warehouse scene; nomid = without the cube in the middle aisle
 #   s0official             open_single without cubes
-C=method.coordination
-NOMID=(--override "scenario.center=[[-2,0,1.2],[2,0,1.2],[0,40,1.2],[-2,3,1.2],[2,3,1.2]]"
-       --override "scenario.amplitude=[[0,3.1,0.1],[0,3.1,0.1],[0,0,0],[0,0.7,0.1],[0,0.7,0.1]]")
+C=method.coordination; NO_MID=0
 case $SC in
   open|warehouse) A=(--scenario ${SC}_multi --override scenario.num_stations=4 --override "scenario.station_service_durations_s=[0,0,0,0]" --allocator research.tsaiying_nav.fixed_assignment:create);;
   open12|warehouse12)
@@ -26,8 +24,9 @@ case $SC in
     fi;;
   s0official) A=(--scenario open_single);;
   s0) A=(--scenario open_single --override scenario.num_scripted_obstacles=5);;
-  s0nomid) A=(--scenario open_single --override scenario.num_scripted_obstacles=5 "${NOMID[@]}");;
+  s0nomid) A=(--scenario open_single --override scenario.num_scripted_obstacles=5); NO_MID=1;;
   s1) A=(--scenario warehouse_single);;
-  s1nomid) A=(--scenario warehouse_single "${NOMID[@]}");;
+  s1nomid) A=(--scenario warehouse_single); NO_MID=1;;
   *) echo "unknown scene $SC" >&2; exit 2;;
 esac
+export NO_MID

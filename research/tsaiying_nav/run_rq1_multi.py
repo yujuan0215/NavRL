@@ -91,5 +91,18 @@ if _MIR or _MOD:
         return dataclasses.replace(r, **ch)
     _scn.resolve = _resolve
 
+# NO_MID=1 : S0/S1 without the cube that moves along the middle aisle (index 2; parked at y = 40 m). Not the official S1.
+if os.environ.get('NO_MID') == '1':
+    import layout as _layout
+    _motion = _layout.motion_state
+
+    def _no_mid(center, amplitude, *rest):
+        pos, vel = _motion(center, amplitude, *rest)
+        assert len(pos) == 5, pos.shape
+        pos, vel = pos.clone(), vel.clone()
+        pos[2], vel[2] = pos.new_tensor([0., 40., 1.2]), 0.
+        return pos, vel
+    _layout.motion_state = _no_mid
+
 sys.argv[0] = str(ROOT / 'benchmark' / 'run.py')
 runpy.run_path(str(ROOT / 'benchmark' / 'run.py'), run_name='__main__')
