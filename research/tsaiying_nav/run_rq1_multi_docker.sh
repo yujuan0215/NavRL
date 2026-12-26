@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
 # 5060 (docker): evaluation counterpart of run_rq1_multi.sh. CHECKPOINT must lie below $BASE/ckpt.
-#   [BODY=1] [HOLD_Z=1.2] [HEAD_LOG=1] [MIRROR=..] [SHELF_MOD=..] bash run_rq1_multi_docker.sh OUTDIR CKPT_NAME open|warehouse|s0|s1 [args]
+#   [BODY=1] [HOLD_Z=1.2] [HEAD_LOG=1] [MIRROR=..] [SHELF_MOD=..] bash run_rq1_multi_docker.sh OUTDIR CKPT_NAME SCENE(see scenes.sh) [args]
 set -euo pipefail
 OUT=${1:?output dir}; CKPT=${2:?name below $BASE/ckpt}; SC=${3:?scene}; shift 3
 BASE=${BASE:-$HOME/tsaiying-nav-div}
 IMAGE=${NAVRL_IMAGE:-sha256:edf574f84f0d1faaf2947da1613d7e8fb2085a64e4cb20d1bf8267380ae602e0}
 LAB=${ISAACLAB:-/home/r14922114/Desktop/isaacsim-workspace/IsaacLab}
 mkdir -p "$OUT"; chmod 2777 "$OUT"
-case $SC in
-  open|warehouse) A=(--scenario ${SC}_multi --override scenario.num_stations=4 --override "scenario.station_service_durations_s=[0,0,0,0]" --allocator research.tsaiying_nav.fixed_assignment:create);;
-  s0) A=(--scenario open_single --override scenario.num_scripted_obstacles=5);;
-  s1) A=(--scenario warehouse_single);;
-esac
+source "$(dirname "${BASH_SOURCE[0]}")/scenes.sh"
 lab=""
 for p in isaaclab isaaclab_assets isaaclab_contrib isaaclab_mimic isaaclab_rl isaaclab_tasks; do
     lab+="${lab:+:}/workspace/IsaacLab/source/$p"

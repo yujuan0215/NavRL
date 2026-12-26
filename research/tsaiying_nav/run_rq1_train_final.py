@@ -4,14 +4,17 @@ Run with: train --action planar_yaw_g4 --obsheight h044 --train rstp --ppo lock2
 Always the heading (body) frame: ego velocity, goal and slot vectors are rotated into it, the action is rotated back.
 Every episode (one drone per env, altitude locked at 1.2 m by planar_yaw_g4):
   scene     50% warehouse, 50% open (flown 60 m away in x, where the terrain has no shelves; all state is kept in local coordinates)
-  60% cube  the 5 scripted cubes (middle cube y: 50% benchmark value, 50% uniform +-0.3). 50% base 1 -> station 1, 50% random
+  60% cube  the 5 scripted cubes (middle cube y: 50% benchmark value, 50% uniform +-0.3; absent in half of these
+            episodes). 50% base 1 -> station 1, 50% random
             free start and goal. Time limit 25.8 s (the evaluation limit).
   40% peer  3 scripted peer UAVs fly A* routes between random sites (out, dwell, back, repeat); with p = 0.6 a peer is chosen so that
-            it meets the learner's route in space and time. Learner: 25% base k -> station k -> base k, else random
-            start -> random site -> random site, over all 16 bases / stations; 30% get a new goal in flight. Limit 45 s.
+            it meets the learner's route in space and time. Learner flies a benchmark-like mission (from 2026-12-26; seed 0 was
+            trained with the two-goal version of commit 2190f98): own base (50%) or random start -> 1-3 random stations of all
+            12 -> base. At every place it must stay within 0.4 m without interruption for the service time (15% 0 s, 25%
+            0.3-3 s, 60% 3 / 5 / 7 s; base 0-4 s), like Mission.step. 40% get another station in flight. Limit 90 s.
 Start: random point on the first leg (30% at its beginning), heading 50% uniform, else 0. Goal = the current A* waypoint, as WaypointFollower.
-Heading reward -HEAD_W (1 - cos(velocity, heading)) min(|v| / vmax, 1), default 0.03. Reaching the first of two goals pays half r_success.
-mode_log.jsonl (next to env_log.jsonl): outcomes per cube/peer x warehouse/open for every iteration.
+Heading reward -HEAD_W (1 - cos(velocity, heading)) min(|v| / vmax, 1), default 0.03. Every completed station pays half r_success, the end of the mission r_success.
+mode_log.jsonl (next to env_log.jsonl): outcomes per cube/peer x warehouse/open for every iteration; 'places' = share of places completed.
 """
 import inspect
 import json
@@ -59,7 +62,7 @@ sub("""    def _move_boxes(self):
         self.sites = [tuple(p) for p in (*placements.BASE_POSITIONS, *placements.STATION_POSITIONS)]   # 4 bases, 12 stations
         self.planners = (GlobalPlanner(scenario.nominal_map), GlobalPlanner(NominalMap((), scenario.nominal_map.bounds)))
         # peer route library per scene: polylines between all site pairs (WM points, padded with the last one)
-        self.WM = 14
+        self.WM, self.LM = 14, 4                                    # waypoints per leg, legs per mission
         pairs = [(i, j) for i in range(16) for j in range(16) if i != j]
         self.lib_from = torch.tensor([p[0] for p in pairs])
         self.lib_to = torch.tensor([p[1] for p in pairs])
@@ -67,8 +70,13 @@ sub("""    def _move_boxes(self):
         self.lib = torch.stack([torch.stack([self._pad([self.sites[i], *pl.plan(self.sites[i], self.sites[j])], self.WM)
                                              for i, j in pairs]) for pl in self.planners])            # (2, R, WM, 3)
         self.lib_cum = self._cum(self.lib)                                                              # (2, R, WM)
+        t = torch.linspace(0, 1, 60)
+        pts = self._along(self.lib, self.lib_cum, self.lib_cum[..., -1:] * t)[0][..., :2]                # (2, R, 60, 2)
+        self.lib_near = (pts[:, :, None] - self.site_xy[None, None, :, None]).norm(dim=-1).amin(-1)      # route to site (2, R, 16)
         z = lambda *s, **k: torch.zeros(*s, device=dev, **k)
-        self.wpe, self.wlen_e = z(N, 2, self.WM, 3), torch.ones(N, 2, dtype=torch.long, device=dev)
+        self.wpe, self.wlen_e = z(N, self.LM, self.WM, 3), torch.ones(N, self.LM, dtype=torch.long, device=dev)
+        self.dwell_req, self.dwell_t = z(N, self.LM), z(N)
+        self.leg_site = torch.zeros(N, self.LM, dtype=torch.long)
         self.goal, self.final, self.start_pt = z(N, 3), z(N, 3), z(N, 3)
         self.leg, self.wp_idx, self.n_legs = z(N, dtype=torch.long), z(N, dtype=torch.long), torch.ones(N, dtype=torch.long, device=dev)
         self.peer_mode, self.open_mode, self._sw = (z(N, dtype=torch.bool) for _ in range(3))
@@ -78,6 +86,7 @@ sub("""    def _move_boxes(self):
         self.pk_path, self.pk_cum = z(N, 3, self.WM, 3), z(N, 3, self.WM)
         self.pk_delay, self.pk_speed, self.pk_dwell = z(N, 3), torch.ones(N, 3, device=dev), z(N, 3)
         self.pk_on = z(N, 3, dtype=torch.bool)
+        self.no_mid = z(N, dtype=torch.bool)
 
     @staticmethod
     def _pad(points, n):
@@ -135,6 +144,7 @@ sub("""    def _move_boxes(self):
             self.off[i, 0] = OPEN_OFFSET_X if opn else 0.
             self.t_lim[i] = PEER_LIMIT_S if peer else CUBE_LIMIT_S
             self.t_change[i] = torch.inf
+            self.no_mid[i] = not peer and rnd.random() < 0.5
             if not peer:
                 if rnd.random() < 0.5:
                     pts = [self.sites[0], self.sites[4]]
@@ -146,15 +156,22 @@ sub("""    def _move_boxes(self):
                     pts = [a, b]
                 if self.box_center_env is not None and rnd.random() < 0.5:
                     self.box_center_env[i, self.mid_box, 1] = self.box_center[self.mid_box, 1]
-            elif rnd.random() < 0.25:
-                k = rnd.randrange(4)
-                pts = [self.sites[k], self.sites[4 + k], self.sites[k]]
             else:
-                a = self._free_point(pl) if rnd.random() < 0.5 else self.sites[rnd.randrange(16)]
-                b = self._site(a, stations_only=True)
-                pts = [a, b, self._site(b)]
-                if rnd.random() < 0.3:
-                    self.t_change[i] = rnd.uniform(1.5, 6.0)
+                k = rnd.randrange(4)
+                own = rnd.random() < 0.5
+                a = self.sites[k] if own else self._free_point(pl)
+                near = [j for j in range(4, 16) if math.dist(self.sites[j], a) >= 1.0]
+                order = [*rnd.sample(near, rnd.randint(1, 3)), k]
+                pts = [a, *(self.sites[j] for j in order)]
+                self.leg_site[i] = torch.tensor([*order, *[k] * (self.LM - len(order))])
+                if rnd.random() < 0.4:
+                    self.t_change[i] = rnd.uniform(1.5, 25.0)
+            self.dwell_req[i], self.dwell_t[i] = 0., 0.
+            if peer:
+                for L in range(len(pts) - 2):
+                    r = rnd.random()
+                    self.dwell_req[i, L] = 0. if r < .15 else rnd.uniform(.3, 3.) if r < .4 else rnd.choice((3., 5., 7.))
+                self.dwell_req[i, len(pts) - 2] = rnd.uniform(0., 4.)
             self.n_legs[i], self.leg[i] = len(pts) - 1, 0
             for L in range(len(pts) - 1):
                 self._set_leg(i, L, pl.plan(pts[L], pts[L + 1]))
@@ -184,17 +201,20 @@ sub("""    def _move_boxes(self):
         U = lambda *s: torch.rand(*s, generator=g)
         opn, dev = self.open_mode[ids].cpu().long(), self.device
         r = torch.randint(0, self.lib.shape[1], (n, 3, C), generator=g)
-        delay, speed, dwell = U(n, 3, C) * 3 * (U(n, 3, C) < .6), .5 + .75 * U(n, 3, C), .5 + 2 * U(n, 3, C)
+        delay, speed, dwell = U(n, 3, C) * 3 * (U(n, 3, C) < .6), .5 + .75 * U(n, 3, C), .5 + 6.5 * U(n, 3, C)
         path, cum = self.lib[opn[:, None, None], r], self.lib_cum[opn[:, None, None], r]                # (n, 3, C, WM, ..)
         t = torch.arange(0., 12.01, .4)
         me = self._along(poly, self._cum(poly), s0[:, None] + 0.9 * t)[0]                                  # (n, T, 3), 0.9 m/s guess
         s, _ = self._shuttle(t.expand(n, 3, C, -1), delay[..., None], speed[..., None], dwell[..., None], cum[..., -1:])
         d = (self._along(path, cum, s)[0] - me[:, None, None]).norm(dim=-1)                                # (n, 3, C, T)
-        final = self.wpe[ids, 0].cpu()[torch.arange(n), self.wlen_e[ids, 0].cpu() - 1][:, :2]
-        final2 = self.wpe[ids, 1].cpu()[torch.arange(n), self.wlen_e[ids, 1].cpu() - 1][:, :2]
+        places = self.leg_site[ids.cpu()]                                                                 # (n, LM)
         ends = torch.stack([self.site_xy[self.lib_from[r]], self.site_xy[self.lib_to[r]]], -2)             # peers never dwell at the
-        keep = lambda q: ((ends - q[:, None, None, None]).norm(dim=-1) >= 1.2).all(-1)                     # learner's own places
-        ok = (d[..., :4].amin(-1) >= 1.5) & keep(start[:, :2]) & keep(final) & keep(final2)
+        keep = lambda q: ((ends - q[:, None, None, None]).norm(dim=-1) >= 1.2).all(-1)                     # learner's places, and
+        ok = (d[..., :4].amin(-1) >= 1.5) & keep(start[:, :2])
+        for L in range(self.LM):
+            ok &= keep(self.site_xy[places[:, L]])
+        thru = self.lib_near[opn[:, None, None], r].gather(-1, places[:, None, None].expand(n, 3, C, self.LM)).amin(-1) < 0.8
+        ok &= ~(thru & (U(n, 1, 1) < .7))                                                                 # 70%: never fly through them
         near = d[..., 4:].amin(-1)
         score = torch.where(U(n, 3, 1) < .6, near, U(n, 3, C) * 10) + 1e3 * (~ok)
         best = score.argmin(-1, keepdim=True)
@@ -211,20 +231,27 @@ sub("""    def _move_boxes(self):
         pp, u = self._along(self.pk_path, self.pk_cum, s[..., None])
         park = pos.new_tensor([40., 40., 1.2])
         pm, on = self.peer_mode[:, None, None], self.pk_on[..., None]
+        gone = self.no_mid[:, None] & (torch.arange(pos.shape[1], device=pos.device) == self.mid_box)
+        pos, vel = torch.where(gone[..., None], park, pos), torch.where(gone[..., None], 0., vel)
         pos = torch.cat([torch.where(pm, park, pos[:, :5]), torch.where(on, pp[:, :, 0], park)], 1)
         vel = torch.cat([torch.where(pm, 0., vel[:, :5]),
                          torch.where(on, u[:, :, 0] * (sign * self.pk_speed)[..., None], 0.)], 1)
         self.box_pos, self.box_vel = pos, vel
 
     def _advance(self, pos):
-        change = (self.tick.float() * self.dt >= self.t_change) & (self.leg == 0)
+        change = (self.tick.float() * self.dt >= self.t_change) & (self.leg < self.n_legs - 1)
         for i in change.nonzero().flatten().tolist():                 # the allocator picks another station in flight
             self.t_change[i] = torch.inf
-            pl, p = self.planners[int(self.open_mode[i])], tuple(pos[i].tolist())
+            L, pl, p = int(self.leg[i]), self.planners[int(self.open_mode[i])], tuple(pos[i].tolist())
             if pl.allows(p):
+                after = self.sites[int(self.leg_site[i, L + 1])]
                 b = self._site(p, stations_only=True)
-                self._set_leg(i, 0, pl.plan(p, b)); self._set_leg(i, 1, pl.plan(b, self._site(b)))
-                self.wp_idx[i], self.final[i], self.goal[i] = 0, self.wpe[i, 0, int(self.wlen_e[i, 0]) - 1], self.wpe[i, 0, 0]
+                while math.dist(b, after) < 1.0:
+                    b = self._site(p, stations_only=True)
+                self.leg_site[i, L] = self.sites.index(b)
+                self._set_leg(i, L, pl.plan(p, b)); self._set_leg(i, L + 1, pl.plan(b, after))
+                self.wp_idx[i], self.final[i], self.goal[i] = 0, self.wpe[i, L, int(self.wlen_e[i, L]) - 1], self.wpe[i, L, 0]
+                self.dwell_t[i] = 0.
                 self.prev_dist[i] = (self.goal[i] - pos[i]).norm()
                 self.n_changes += 1
         ar = torch.arange(self.num_envs, device=self.device)
@@ -249,6 +276,7 @@ sub("""        self.tick[ids] = 0
         self._move_boxes()                                       # the new episodes' boxes at t = 0
 """, """        self.tick[ids] = 0
         self.peer_mode[ids] = False
+        self.no_mid[ids] = False
         self._move_boxes()
         self._draw_missions(ids)
         self._move_boxes()                                       # the new episodes' boxes and peers at t = 0
@@ -273,9 +301,13 @@ sub("self._highs + self.pad).any(-1)\n", "self._highs + self.pad).any(-1) & ~sel
 
 # ---- missions with one or two goals
 sub("        return segment_enters_sphere(prev, pos, self.goal, self.radius)", """        hit = segment_enters_sphere(prev, pos, self.final, self.radius)
+        ar = torch.arange(self.num_envs, device=self.device)
+        need = self.dwell_req[ar, self.leg]                            # uninterrupted stay, as Mission.step
+        self.dwell_t = torch.where((pos - self.final).norm(dim=-1) < self.radius, self.dwell_t + self.dt, 0.)
+        hit = torch.where(need > 0, self.dwell_t >= need - 1e-6, hit)
         sw = hit & (self.leg < self.n_legs - 1)
         if sw.any():
-            ar = torch.arange(self.num_envs, device=self.device)
+            self.dwell_t = torch.where(sw, 0., self.dwell_t)
             self.leg = torch.where(sw, self.leg + 1, self.leg)
             self.wp_idx = torch.where(sw, torch.zeros_like(self.wp_idx), self.wp_idx)
             self.final = torch.where(sw[:, None], self.wpe[ar, self.leg, self.wlen_e[ar, self.leg] - 1], self.final)
@@ -304,13 +336,13 @@ sub("        cmd = torch.cat([a4[:, :2] * self.vmax, a4[:, 2:3] * self.vzmax], -
 sub("        return pack_observation(self.last_packet, self.goal, self.vmax, self.vzmax, no_look=self.no_look)",
     """        pk, goal_b = heading_frame(self.last_packet, self.goal)
         return pack_observation(pk, goal_b, self.vmax, self.vzmax, no_look=self.no_look)""")
-sub("            if self.layout != 'canon':\n", "            self.records[-1].update(mode=('peer' if self.peer_mode[slots[j]] else 'cube') + ('_open' if self.open_mode[slots[j]] else '_wh'))\n            if self.layout != 'canon':\n")
+sub("            if self.layout != 'canon':\n", "            self.records[-1].update(mode=('peer' if self.peer_mode[slots[j]] else 'cube') + ('_open' if self.open_mode[slots[j]] else '_wh'), mid=not self.no_mid[slots[j]].item(),\n                                        places=(int(self.leg[slots[j]]) + (outcome == 'success')) / int(self.n_legs[slots[j]]))\n            if self.layout != 'canon':\n")
 
 code = code + """
 import os
 from s1_frame import heading_frame
 HEAD_W = float(os.environ.get('HEAD_W', '0.03'))
-CUBE_LIMIT_S, PEER_LIMIT_S, OPEN_OFFSET_X = 1600 / 62, 45.0, 60.0
+CUBE_LIMIT_S, PEER_LIMIT_S, OPEN_OFFSET_X = 1600 / 62, 90.0, 60.0
 _Draw = _ScenarioDraw
 class _ScenarioDraw(_Draw):      # the shared scenario draw is for the 5 scripted cubes; padded with zeros for the 3 peer boxes
     def __init__(self, cfg, device, count):
@@ -363,7 +395,12 @@ def flush(self):
     self.env.n_changes = 0
     for m in ('cube_wh', 'cube_open', 'peer_wh', 'peer_open'):
         r = [x['outcome'] for x in recs if x['mode'] == m]
-        row[m] = dict(n=len(r), **{o: round(r.count(o) / len(r), 3) for o in ('success', 'shelf', 'box', 'oob', 'timeout')}) if r else None
+        pl = [x['places'] for x in recs if x['mode'] == m]
+        row[m] = dict(n=len(r), **{o: round(r.count(o) / len(r), 3) for o in ('success', 'shelf', 'box', 'oob', 'timeout')},
+                      places=round(sum(pl) / len(pl), 3)) if r else None
+        c = [x['outcome'] == 'success' for x in recs if x['mode'] == m and x['mid']]
+        if m.startswith('cube') and r:
+            row[m].update(with_mid=round(sum(c) / max(len(c), 1), 3), no_mid=round((r.count('success') - sum(c)) / max(len(r) - len(c), 1), 3))
     if self.log:
         with open(Path(self.log.name).with_name('mode_log.jsonl'), 'a') as f:
             f.write(json.dumps(row) + '\n')
