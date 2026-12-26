@@ -14,6 +14,9 @@ Local navigation policies (GRU PPO, trained with yujuan's `train_s1.py`). Altitu
 |---|---|---|---|---|---|
 | 12/12 | 12/12 | **1/12** | 8/12 | 12/12, 12/12, 2/12 | 2/12, 8/12, 0/12 |
 
+On 30 new seeds (30000-30029), the better estimate: S0 + 5 cubes 24/30, S1 without middle cube* 24/30, S2 random 25/30, S3 random 8/30.
+World model on top of the common schedule (`ALLOC=grupart`, seeds 10000-10011): S2 12/12, S3 8/12; the S3 episodes are identical to `partition`.
+
 *not an official scene. S2/S3 use all 12 stations with the coordination group's candidate service times. `partition` gives the same
 routes for every seed, so its 12 seeds are one situation. With `opening: none` the GRU world-model allocator can send several UAVs to
 the same station (e.g. UAV 1 and 2 to S02 at t = 0). Do not use this policy for S1.
