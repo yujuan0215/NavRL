@@ -4,7 +4,7 @@
 set -euo pipefail
 OUT=${1:?}; CKPT=$(readlink -f "${2:?}"); SC=${3:?open|warehouse}; shift 3
 ROOT=${NAVRL_SHARED_ROOT:-$HOME/tsaiying-nav/stage}; FLAT=${RQ1_FLAT_DIR:-$HOME/tsaiying-nav/rq1/flat}
-cp "$(dirname "${BASH_SOURCE[0]}")/rq1_multi.py" "$(dirname "${BASH_SOURCE[0]}")/run_rq1_multi.py" $FLAT/
+cp "$(dirname "${BASH_SOURCE[0]}")/rq1_multi.py" "$(dirname "${BASH_SOURCE[0]}")/run_rq1_multi.py" "$(dirname "${BASH_SOURCE[0]}")/shelf_layouts.py" $FLAT/
 source "$(dirname "${BASH_SOURCE[0]}")/scenes.sh"
 cd "$ROOT"; mkdir -p "$OUT"
 OD=$(mktemp -d "${TMPDIR:-/tmp}/omnidrones.XXXXXX")

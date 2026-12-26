@@ -104,5 +104,33 @@ if os.environ.get('NO_MID') == '1':
         return pos, vel
     _layout.motion_state = _no_mid
 
+# LAYOUT=mirror : S0/S1 with every cube centre mirrored in y (MIRROR=y above does not change S1: base and station are at y = 0)
+# LAYOUT=h0..h3 | t0..t7 : S1 in another warehouse of shelf_layouts.py (h = never trained on). The planner gets the true shelves.
+#   The middle cube is 0.1 m off the aisle centre as in S1: to +y for even, to -y for odd layouts.
+if os.environ.get('LAYOUT'):
+    import layout as _layout
+    import shelf_layouts
+    _name, _state = os.environ['LAYOUT'], _layout.motion_state
+    _lay = None if _name == 'mirror' else shelf_layouts.named(_name)
+
+    def _cubes(center, amplitude, *rest):
+        assert len(center) == 5, center.shape
+        if _lay is None:
+            center = center * center.new_tensor([1., -1., 1.])
+        else:
+            center, amplitude = center.new_tensor(_lay.center), amplitude.new_tensor(_lay.amplitude)
+            center[shelf_layouts.MID, 1] += .1 if int(_name[1:]) % 2 == 0 else -.1
+        return _state(center, amplitude, *rest)
+    _layout.motion_state = _cubes
+    if _lay is not None:
+        _resolve_base = _scn.resolve
+
+        def _resolve_layout(config):
+            r = _resolve_base(config)
+            assert r.layout == 'warehouse' and len(r.bases) == 1, 'LAYOUT: warehouse_single only'
+            ends = [((p[0], _lay.aisle_y, p[2]),) for p in (r.bases[0], r.stations[0])]
+            return dataclasses.replace(r, bases=ends[0], stations=ends[1], nominal_map=_NM(_lay.shelves, r.nominal_map.bounds))
+        _scn.resolve = _resolve_layout
+
 sys.argv[0] = str(ROOT / 'benchmark' / 'run.py')
 runpy.run_path(str(ROOT / 'benchmark' / 'run.py'), run_name='__main__')
