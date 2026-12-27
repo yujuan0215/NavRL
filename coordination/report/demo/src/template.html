@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Predicting Unseen Teammates — Interactive Replay</title>
+<style>
+:root{
+  --navy:#0B2545; --navy2:#13315C; --blue:#1F6FB4; --sky:#8DA9C4; --pale:#DCE7F2; --paper:#F6F8FB;
+  --ink:#1B2430; --mute:#5B6B7F; --line:#D5DEE8; --warn:#B4452F; --ok:#1F7A4D;
+  --u0:#0072B2; --u1:#D55E00; --u2:#009E73; --u3:#CC79A7;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Arial, sans-serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--blue)}
+.wrap{max-width:1880px;margin:0 auto;padding:0 28px}
+/* masthead */
+.mast{background:linear-gradient(180deg,var(--navy) 0%,var(--navy2) 100%);color:#fff;border-bottom:3px solid var(--blue)}
+.mast .wrap{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding-top:18px;padding-bottom:16px}
+.kicker{font:600 12px/1 var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--sky)}
+.mast h1{font:600 30px/1.15 var(--serif);margin:8px 0 6px;letter-spacing:.005em}
+.mast .sub{font-size:14.5px;color:#C9D6E6;max-width:1000px;line-height:1.45}
+.badges{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.badge{font:500 12px/1 var(--mono);padding:7px 10px;border:1px solid rgba(255,255,255,.28);border-radius:3px;color:#E6EEF7;white-space:nowrap}
+.badge b{color:#fff}
+/* sections */
+section{padding:18px 0 6px}
+.sec-h{display:flex;align-items:baseline;gap:14px;margin:0 0 10px}
+.sec-h h2{font:600 18px/1.2 var(--serif);margin:0;color:var(--navy)}
+.sec-h .note{font-size:13px;color:var(--mute)}
+/* case cards */
+.cases{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.case{background:#fff;border:1px solid var(--line);border-radius:6px;padding:10px 12px 11px;cursor:pointer;text-align:left;font:inherit;color:inherit;position:relative;transition:border-color .15s, box-shadow .15s}
+.case:hover{border-color:var(--sky)}
+.case.on{border-color:var(--blue);box-shadow:0 0 0 2px rgba(31,111,180,.18)}
+.case .num{font:600 11px/1 var(--mono);color:var(--mute)}
+.case .tag{position:absolute;top:9px;right:10px;font:600 10.5px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:4px 6px;border-radius:2px}
+.tag.good{background:#E3EEF9;color:var(--blue)} .tag.bad{background:#F8E6E2;color:var(--warn)}
+.case .ttl{font:600 14px/1.25 var(--sans);margin:7px 0 4px;color:var(--navy)}
+.case .meta{font:12px/1.35 var(--mono);color:var(--mute)}
+/* stage */
+.stage{display:grid;grid-template-columns:1.32fr 1fr 1.32fr;gap:12px;margin-top:12px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.ph{display:flex;justify-content:space-between;align-items:baseline;padding:8px 12px 7px;border-bottom:1px solid var(--line)}
+.ph .t{font:600 14px/1.2 var(--sans);color:var(--navy)}
+.ph .t i{font-style:normal;color:var(--mute);font-weight:500;margin-right:6px}
+.ph .s{font:11.5px/1.2 var(--mono);color:var(--mute)}
+.cv{position:relative;width:100%;aspect-ratio:1.42/1}
+.cv canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+/* lower */
+.lower{display:grid;grid-template-columns:1.9fr 1fr;gap:12px;margin-top:12px}
+.ctrl{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.btn{font:600 13px/1 var(--sans);border:1px solid var(--line);background:#fff;color:var(--navy);padding:7px 11px;border-radius:4px;cursor:pointer}
+.btn:hover{border-color:var(--sky)}
+.btn.pri{background:var(--navy);color:#fff;border-color:var(--navy);min-width:86px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.seg button{font:600 12.5px/1 var(--mono);border:0;background:#fff;color:var(--mute);padding:7px 10px;cursor:pointer;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button.on{background:var(--pale);color:var(--navy)}
+.lab{font:600 11px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.chk{display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--ink);cursor:pointer;user-select:none}
+.clock{margin-left:auto;font:600 15px/1 var(--mono);color:var(--navy)}
+.chart{position:relative;width:100%;height:230px}
+.chart canvas{position:absolute;inset:0;width:100%;height:100%;cursor:ew-resize}
+.read{padding:10px 14px 12px}
+.read h3{font:600 15px/1.3 var(--sans);margin:2px 0 6px;color:var(--navy)}
+.read p{font-size:13.5px;line-height:1.5;margin:0 0 10px;color:#2D3A4A}
+table.rt{width:100%;border-collapse:collapse;font:13px/1.2 var(--mono)}
+.rt th{font:600 10.5px/1 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--mute);text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+.rt td{padding:7px 4px;border-bottom:1px solid #EEF2F6}
+.rt td.num{text-align:right} .rt th.num{text-align:right}
+.chip{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.st-in{color:var(--blue);font-weight:600} .st-out{color:var(--mute)}
+.late{font:600 10px/1 var(--sans);background:#F8E6E2;color:var(--warn);padding:2px 5px;border-radius:2px;margin-left:4px}
+.win{font-weight:700;color:var(--navy)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:8px 12px;border-top:1px solid var(--line);font-size:12.5px;color:#334155}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend svg{flex:none}
+/* results */
+.res{display:grid;grid-template-columns:1.25fr 1fr .9fr;gap:12px}
+.card{background:#fff;border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.card h4{font:600 14px/1.25 var(--sans);margin:0 0 2px;color:var(--navy)}
+.card .cap{font-size:12.5px;color:var(--mute);margin:0 0 6px;line-height:1.4}
+.card svg{width:100%;height:auto;display:block}
+.take{font-size:14px;line-height:1.55;color:#2D3A4A}
+.take ol{margin:6px 0 0;padding-left:20px} .take li{margin-bottom:7px}
+.take b{color:var(--navy)}
+@media (max-width:1500px){.cases{grid-template-columns:repeat(3,1fr)}.res{grid-template-columns:1fr 1fr}.mast h1{font-size:26px}}
+footer{color:var(--mute);font-size:12px;padding:14px 0 22px;line-height:1.5}
+kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:1px 5px;background:#fff}
+</style>
+</head>
+<body>
+<div class="mast"><div class="wrap">
+  <div>
+    <div class="kicker">RPL Group 12 · Communication-free multi-UAV coordination</div>
+    <h1>Predicting unseen teammates from onboard sensing</h1>
+    <div class="sub">Each UAV sees only a 160°, 4 m cone. A Transformer world model reads the observer's own history, anonymous tracks, the station board and the public plan, then predicts every teammate's next 2 s. Replays below are held-out episodes; ground truth is drawn only as a spectator reference.</div>
+  </div>
+  <div class="badges">
+    <span class="badge">replay · <b>offline</b></span>
+    <span class="badge">episodes · <b>20 held-out</b></span>
+    <span class="badge">horizon · <b>2.0 s</b></span>
+    <span class="badge">teammates in view · <b>3.1%</b></span>
+  </div>
+</div></div>
+
+<div class="wrap">
+<section>
+  <div class="sec-h"><h2>Interactive replay</h2><span class="note">Pick a case. <kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> step 0.25 s · <kbd>1</kbd>–<kbd>6</kbd> cases · <kbd>K</kbd> key moment · click the chart to seek</span></div>
+  <div class="cases" id="cases"></div>
+
+  <div class="stage">
+    <div class="panel"><div class="ph"><div class="t"><i>(a)</i>Top-down · spectator</div><div class="s" id="sA">ground truth for reference</div></div><div class="cv"><canvas id="cTop"></canvas></div></div>
+    <div class="panel"><div class="ph"><div class="t"><i>(b)</i>Ego frame · heading up</div><div class="s" id="sB"></div></div><div class="cv"><canvas id="cEgo"></canvas></div></div>
+    <div class="panel"><div class="ph"><div class="t"><i>(c)</i>Onboard first-person view · 200° panorama</div><div class="s" id="sC"></div></div><div class="cv"><canvas id="cCam"></canvas></div></div>
+  </div>
+
+  <div class="lower">
+    <div class="panel">
+      <div class="ctrl">
+        <button class="btn pri" id="play">▶ Play</button>
+        <button class="btn" id="key">⌖ Key moment</button>
+        <span class="lab">Speed</span>
+        <div class="seg" id="speed"><button data-v="0.5">0.5×</button><button data-v="1" class="on">1×</button><button data-v="2">2×</button><button data-v="4">4×</button></div>
+        <span class="lab">Observer</span>
+        <div class="seg" id="obs"></div>
+        <label class="chk"><input type="checkbox" id="optPlan" checked> plan-only prior</label>
+        <label class="chk"><input type="checkbox" id="optTrail" checked> trails</label>
+        <label class="chk"><input type="checkbox" id="optGhost" checked> hidden truth in (b)(c)</label>
+        <span class="clock" id="clock">t = 0.0 s</span>
+      </div>
+      <div class="chart"><canvas id="cChart"></canvas></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="panel">
+      <div class="read">
+        <h3 id="cTitle"></h3>
+        <p id="cText"></p>
+        <table class="rt">
+          <thead><tr><th>Teammate</th><th>Sensor status</th><th class="num">Transformer</th><th class="num">Plan only</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p style="font-size:12px;color:var(--mute);margin:8px 0 0">Mean distance between predicted and true positions over the next 2 s (m). Lower is better; bold marks the better predictor at this instant.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-h"><h2>Aggregate results</h2><span class="note">20 held-out episodes × 4 observers × 3 teammates, every 0.25 s</span></div>
+  <div class="res">
+    <div class="card"><h4>Trajectory prediction: 2 s error by time since last seen</h4><p class="cap">Bars: mean error (m). Share of time in each bin below the label.</p><svg id="figPred" viewBox="0 0 760 300"></svg></div>
+    <div class="card"><h4>Task execution: mission success, 60 seeds</h4><p class="cap">One UAV starts up to 60 s late; same claim rule, only the team-state estimate differs. Line = 95% Wilson CI.</p><svg id="figTask" viewBox="0 0 600 300"></svg></div>
+    <div class="card take"><h4>What the replays show</h4>
+      <ol>
+        <li><b>When it sees, it is precise.</b> In view, error drops from 2.7 m (plan) to 0.8 m.</li>
+        <li><b>Short memory helps.</b> Up to 2 s after losing sight it still beats the plan (0.9 vs 2.5 m).</li>
+        <li><b>Long-unseen late teammates break it.</b> &gt;10 s unseen, it is worse than the plan (4.5 vs 4.0 m), and that is 95% of the late teammate's time.</li>
+        <li><b>Accurate prediction ≠ better coordination.</b> Using it all the time: 30/60. Using it only within 2 s of a sighting: 40/60, on par with the shared public estimate (41/60).</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<footer>Offline replay of the Transformer world model (held-out seeds 30040–30059, open_multi arena, 4 UAVs, 12 stations). The model never receives teammate positions or IDs: tracks are anonymous and only exist inside the sensor cone; ground truth is used for scoring and the spectator view only. "Plan only" = the public schedule's position for that time, with no sensing. Panel (c) is a 200° panoramic render of the same replay from the observer (1.5 m altitude, level horizon), not a camera recording; the shaded sides are outside the 160° sensor cone. In these runs the UAVs hold a near-constant heading (+x), so the cone faces roughly the same way throughout.</footer>
+</div>
+
+<script>
+const DATA = __DATA__;
+const CASES = [
+  {seed:30059, obs:0, start:47.0, key:52.3, good:true,  title:"Teammate in view: precise tracking",
+   text:"U1 is about 10 m from where the public plan puts it. When it crosses U0's sensor cone, the Transformer locks onto its actual path (≈0.3 m error) while the plan-only prior is off by more than 10 m."},
+  {seed:30049, obs:0, start:24.0, key:30.0, good:true,  title:"Close formation, frequent sightings",
+   text:"U0 sees a teammate 21% of the time, seven times the average. With frequent anonymous tracks the mean 2 s error over the episode is 0.6 m (plan only: 1.0 m)."},
+  {seed:30050, obs:1, start:47.0, key:52.5, good:true,  title:"Inferring a teammate it never saw",
+   text:"U3 never enters U1's cone, yet the prediction is within 0.4 m while the plan is off by 8.6 m. With no track, the model relies on the station board, the public plan and U1's own history."},
+  {seed:30048, obs:0, start:58.0, key:63.5, good:true,  title:"Brief loss of sight: memory carries the track",
+   text:"U3 leaves U0's cone. For the next 1–2 s the Transformer keeps it within a few centimetres; the plan alone would put it 9 m away."},
+  {seed:30056, obs:2, start:46.0, key:52.0, good:false, title:"Failure: the late teammate is misplaced",
+   text:"U1 started 39 s late and U2 has never seen it. The model moves U1 next to U0 (5.0 m error) although U1 is still where the plan says. Wrong beliefs like this can lead two UAVs to claim the same station."},
+  {seed:30046, obs:2, start:62.0, key:69.5, good:false, title:"Failure: long-unseen late teammate drifts",
+   text:"U0 started 59 s late and stays out of U2's view. The prediction drifts to about 11 m error; the plan alone is exact here. This is why the hybrid rule falls back to the public estimate after 2 s."},
+];
+const COL = ["#0072B2","#D55E00","#009E73","#CC79A7"];
+const NAVY="#0B2545", BLUE="#1F6FB4", MUTE="#5B6B7F", GRID="#E3E9F0", GRID2="#CBD5E1";
+const FOV = DATA.fov_deg/2*Math.PI/180, RNG = DATA.range_m, H = DATA.horizon;
+const EP = {}; DATA.episodes.forEach(e=>EP[e.seed]=e);
+
+const S = {ci:0, ep:null, obs:0, t:0, playing:false, speed:1, plan:true, trail:true, ghost:true, series:null};
+
+// ---------- utils
+const $ = id=>document.getElementById(id);
+const hypot=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+function hexA(h,a){const n=parseInt(h.slice(1),16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`}
+function fr(e,t){ // frame index + alpha
+  const T=e.t; if(t<=T[0]) return [0,0]; if(t>=T[T.length-1]) return [T.length-1,0];
+  let lo=0,hi=T.length-1; while(hi-lo>1){const m=(lo+hi)>>1; if(T[m]<=t) lo=m; else hi=m;}
+  return [lo,(t-T[lo])/(T[lo+1]-T[lo])];
+}
+const L=(a,b,s)=>[a[0]+(b[0]-a[0])*s,a[1]+(b[1]-a[1])*s];
+function La(a,b,s){let d=b-a; while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI; return a+d*s;}
+function setup(cv){const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1;
+  if(cv.width!==Math.round(r.width*d)||cv.height!==Math.round(r.height*d)){cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);}
+  const g=cv.getContext("2d"); g.setTransform(d,0,0,d,0,0); return [g,r.width,r.height];}
+
+// ---------- state at time t
+function snapshot(){
+  const e=S.ep, o=S.obs, [i,a]=fr(e,S.t), j=Math.min(i+1,e.t.length-1), n=e.t.length;
+  const pos=u=>L(e.truth[i][u],e.truth[j][u],a), yaw=u=>La(e.yaw[i][u],e.yaw[j][u],a);
+  const mates=e.others[o].map((u,r)=>{
+    const pred=e.pred[o][i][r].map((p,k)=>L(p,e.pred[o][j][r][k],a));
+    const fut=[]; for(let k=1;k<=H;k++){const q=Math.min(i+k,n-1),q2=Math.min(j+k,n-1); fut.push(L(e.truth[q][u],e.truth[q2][u],a));}
+    const plan=e.sched[i][u].map((p,k)=>L(p,e.sched[j][u][k],a));
+    const tf=pred.reduce((s,p,k)=>s+hypot(p,fut[k]),0)/H, pl=plan.reduce((s,p,k)=>s+hypot(p,fut[k]),0)/H;
+    return {u,r,now:pos(u),yaw:yaw(u),pred,fut,plan,tf,pl,inView:e.vis[i][o].includes(u),since:e.since[o][i][r],late:u===e.late&&e.delay>0};
+  });
+  return {i,me:pos(o),myaw:yaw(o),all:[0,1,2,3].map(u=>({u,p:pos(u),y:yaw(u)})),mates,done:e.completed[i]};
+}
+function series(){ // per-frame errors for chart
+  const e=S.ep,o=S.obs,n=e.t.length,out=[];
+  for(let i=0;i<n;i++){const row=e.others[o].map((u,r)=>{let tf=0,pl=0,c=0;
+      for(let k=1;k<=H;k++){if(i+k>=n)break;const f=e.truth[i+k][u];tf+=hypot(e.pred[o][i][r][k-1],f);pl+=hypot(e.sched[i][u][k-1],f);c++;}
+      return c?{tf:tf/c,pl:pl/c,v:e.vis[i][o].includes(u)}:null;});
+    out.push(row);}
+  return out;
+}
+
+// ---------- common drawing
+function dashed(g,pts,col,w,dash){g.save();g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.lineCap="round";g.lineJoin="round";g.beginPath();pts.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke();g.restore();}
+function dot(g,p,r,fill,stroke,w){g.beginPath();g.arc(p[0],p[1],r,0,2*Math.PI);if(fill){g.fillStyle=fill;g.fill();}if(stroke){g.lineWidth=w||1.5;g.strokeStyle=stroke;g.stroke();}}
+function arrowHead(g,a,b,col,s){const ang=Math.atan2(b[1]-a[1],b[0]-a[0]);g.save();g.fillStyle=col;g.translate(b[0],b[1]);g.rotate(ang);g.beginPath();g.moveTo(0,0);g.lineTo(-s,-s*.55);g.lineTo(-s,s*.55);g.closePath();g.fill();g.restore();}
+function quad(g,p,ang,s,col,alpha,ghost){ // quadrotor glyph, ang = screen angle of heading
+  g.save();g.translate(p[0],p[1]);g.rotate(ang);g.globalAlpha=alpha??1;
+  const d=s*.62;g.strokeStyle=ghost?col:"#1B2430";g.lineWidth=Math.max(1,s*.16);if(ghost)g.setLineDash([3,2]);
+  g.beginPath();g.moveTo(-d,-d);g.lineTo(d,d);g.moveTo(-d,d);g.lineTo(d,-d);g.stroke();
+  for(const[x,y]of[[d,d],[d,-d],[-d,d],[-d,-d]]){g.beginPath();g.arc(x,y,s*.38,0,2*Math.PI);g.fillStyle=ghost?"rgba(255,255,255,.6)":hexA(col,.30);g.fill();g.strokeStyle=col;g.lineWidth=Math.max(1,s*.12);g.stroke();}
+  g.setLineDash([]);g.beginPath();g.arc(0,0,s*.36,0,2*Math.PI);g.fillStyle=ghost?"#fff":col;g.fill();g.strokeStyle=col;g.stroke();
+  g.beginPath();g.moveTo(s*1.05,0);g.lineTo(s*.55,-s*.28);g.lineTo(s*.55,s*.28);g.closePath();g.fillStyle=ghost?col:NAVY;g.fill();
+  g.restore();
+}
+let placed=[];
+function tag(g,p,txt,col,opt={}){g.save();g.font=`${opt.bold===false?500:650} ${opt.size||12}px -apple-system,Helvetica,Arial`;const w=g.measureText(txt).width+8,h=(opt.size||12)+6;
+  let x=p[0]+(opt.dx??8),y=p[1]+(opt.dy??-8)-h; if(opt.align==="left")x=p[0]-(opt.dx??8)-w;
+  const hit=(x,y)=>placed.some(r=>x<r[0]+r[2]&&x+w>r[0]&&y<r[1]+r[3]&&y+h>r[1]);
+  for(let n=0;n<8&&hit(x,y);n++)y+=(n%2?-1:1)*(n+1)*(h+2);placed.push([x,y,w,h]);
+  g.fillStyle="rgba(255,255,255,.88)";g.fillRect(x,y,w,h);if(opt.box){g.strokeStyle=col;g.lineWidth=1;g.strokeRect(x+.5,y+.5,w-1,h-1);}
+  g.fillStyle=col;g.textBaseline="middle";g.fillText(txt,x+4,y+h/2+.5);g.restore();}
+
+// ---------- (a) top-down
+function drawTop(sn){
+  const [g,W,Hh]=setup($("cTop")); placed=[]; const e=S.ep, [x0,x1]=DATA.xl,[y0,y1]=DATA.yl, pad=26;
+  const sc=Math.min((W-2*pad)/(x1-x0),(Hh-2*pad)/(y1-y0)), ox=(W-sc*(x1-x0))/2, oy=(Hh-sc*(y1-y0))/2;
+  const P=p=>[ox+(p[0]-x0)*sc, oy+(y1-p[1])*sc];
+  g.fillStyle="#fff";g.fillRect(0,0,W,Hh);
+  g.fillStyle="#FAFBFD";g.fillRect(ox,oy,sc*(x1-x0),sc*(y1-y0));
+  for(let x=Math.ceil(x0);x<=x1;x++){g.strokeStyle=x%4===0?GRID2:GRID;g.lineWidth=1;g.beginPath();g.moveTo(...P([x,y0]));g.lineTo(...P([x,y1]));g.stroke();}
+  for(let y=Math.ceil(y0);y<=y1;y++){g.strokeStyle=y%4===0?GRID2:GRID;g.beginPath();g.moveTo(...P([x0,y]));g.lineTo(...P([x1,y]));g.stroke();}
+  g.strokeStyle="#9FB0C6";g.lineWidth=1.2;g.strokeRect(ox,oy,sc*(x1-x0),sc*(y1-y0));
+  // axes ticks
+  g.fillStyle=MUTE;g.font="10.5px ui-monospace,Menlo,monospace";g.textAlign="center";
+  for(let x=-8;x<=8;x+=4)g.fillText(x+"",P([x,y0])[0],P([x,y0])[1]+13);
+  g.textAlign="right";for(let y=-4;y<=4;y+=4)g.fillText(y+"",ox-5,P([x0,y])[1]+3);g.textAlign="left";
+  // scale bar
+  const sb=P([x1-2.6,y0+.55]);g.strokeStyle=NAVY;g.lineWidth=2;g.beginPath();g.moveTo(sb[0],sb[1]);g.lineTo(sb[0]+2*sc,sb[1]);g.stroke();
+  g.fillStyle=NAVY;g.font="600 10.5px ui-monospace,Menlo,monospace";g.fillText("2 m",sb[0]+2*sc+5,sb[1]+4);
+  // stations
+  e.stations.forEach((s,k)=>{const q=P(s),d=sc*.22,dn=sn.done[k];g.fillStyle=dn?"#D3DCE7":"#fff";g.strokeStyle=dn?"#9FB0C6":"#33435A";g.lineWidth=1.3;g.fillRect(q[0]-d,q[1]-d,2*d,2*d);g.strokeRect(q[0]-d,q[1]-d,2*d,2*d);
+    g.fillStyle=dn?"#9FB0C6":MUTE;g.font="9.5px ui-monospace,Menlo,monospace";g.fillText(e.station_ids[k],q[0]+d+2,q[1]-d);});
+  e.bases.forEach((b,u)=>{const q=P(b),d=sc*.2;g.strokeStyle=COL[u];g.lineWidth=1.4;g.beginPath();g.moveTo(q[0],q[1]-d);g.lineTo(q[0]+d,q[1]+d*.8);g.lineTo(q[0]-d,q[1]+d*.8);g.closePath();g.stroke();});
+  // FOV of observer
+  const o=S.obs, me=P(sn.me), a0=-sn.myaw;
+  g.save();g.beginPath();g.rect(ox,oy,sc*(x1-x0),sc*(y1-y0));g.clip();
+  g.beginPath();g.moveTo(...me);g.arc(me[0],me[1],RNG*sc,a0-FOV,a0+FOV);g.closePath();g.fillStyle=hexA(COL[o],.10);g.fill();g.strokeStyle=hexA(COL[o],.55);g.lineWidth=1;g.stroke();g.restore();
+  // trails
+  if(S.trail){const [i]=fr(e,S.t);for(let u=0;u<4;u++){const pts=[];for(let k=Math.max(0,i-24);k<=i;k++)pts.push(P(e.truth[k][u]));pts.push(P(sn.all[u].p));dashed(g,pts,hexA(COL[u],.35),2);}}
+  // predictions
+  sn.mates.forEach(m=>{const c=COL[m.u];
+    if(S.plan)dashed(g,m.plan.map(P),hexA("#5B6B7F",.8),1.4,[1.5,3]);
+    dashed(g,[m.now,...m.fut].map(P),hexA(c,.45),6);
+    dashed(g,m.pred.map(P),c,2.4,[6,4]);const pp=m.pred.map(P);arrowHead(g,pp[H-2],pp[H-1],c,9);
+    dashed(g,[P(m.fut[H-1]),pp[H-1]],"#7A8798",1,[2,2]);
+    dot(g,pp[0],5.5,"#fff",c,2.2);});
+  // UAVs
+  sn.all.forEach(a=>quad(g,P(a.p),-a.y,a.u===o?9:7.5,COL[a.u],1,false));
+  sn.mates.forEach(m=>{const q=P(m.now);tag(g,q,`U${m.u}${m.late?" · late":""}  ${m.tf.toFixed(1)} m`,COL[m.u],{dx:10,dy:-6,align:q[0]>W-150?"left":"right"});});
+  tag(g,me,`U${o} observer`,NAVY,{dx:10,dy:22,align:me[0]>W-150?"left":"right",box:true});
+}
+
+// ---------- (b) ego frame
+function drawEgo(sn){
+  const [g,W,Hh]=setup($("cEgo")); placed=[]; const e=S.ep, o=S.obs, xr=[-7,7], yr=[-3.2,8.6];
+  const sc=Math.min(W/(xr[1]-xr[0]),Hh/(yr[1]-yr[0])), ox=W/2, oy=Hh-(-yr[0])*sc-((Hh-sc*(yr[1]-yr[0]))/2);
+  const ang=Math.PI/2-sn.myaw, ca=Math.cos(ang), sa=Math.sin(ang);
+  const E=p=>{const dx=p[0]-sn.me[0],dy=p[1]-sn.me[1];return [dx*ca-dy*sa, dx*sa+dy*ca];};
+  const P=p=>[ox+p[0]*sc, oy-p[1]*sc], PE=p=>P(E(p));
+  g.fillStyle="#fff";g.fillRect(0,0,W,Hh);
+  // polar grid
+  g.strokeStyle=GRID;g.lineWidth=1;
+  for(let r=1;r<=10;r++){g.beginPath();g.arc(ox,oy,r*sc,0,2*Math.PI);g.strokeStyle=r%2?GRID:GRID2;g.stroke();}
+  for(let k=0;k<12;k++){const a=k*Math.PI/6;g.beginPath();g.moveTo(ox,oy);g.lineTo(ox+Math.cos(a)*12*sc,oy-Math.sin(a)*12*sc);g.strokeStyle=GRID;g.stroke();}
+  g.fillStyle=MUTE;g.font="10px ui-monospace,Menlo,monospace";for(const r of[2,4,6,8])g.fillText(r+" m",ox+r*sc*.707+3,oy-r*sc*.707-2);
+  // arena boundary in ego
+  const [x0,x1]=DATA.xl,[y0,y1]=DATA.yl;dashed(g,[[x0,y0],[x1,y0],[x1,y1],[x0,y1],[x0,y0]].map(PE),"#9FB0C6",1.2);
+  // FOV
+  g.beginPath();g.moveTo(ox,oy);g.arc(ox,oy,RNG*sc,-Math.PI/2-FOV,-Math.PI/2+FOV);g.closePath();g.fillStyle=hexA(COL[o],.11);g.fill();g.strokeStyle=hexA(COL[o],.6);g.stroke();
+  g.fillStyle=hexA(COL[o],.9);g.font="600 10.5px -apple-system,Helvetica,Arial";g.fillText("sensor 160° · 4 m",ox+RNG*sc*.42,oy-RNG*sc*.96);
+  // stations
+  e.stations.forEach((s,k)=>{const q=PE(s),d=sc*.2,dn=sn.done[k];g.save();g.translate(q[0],q[1]);g.rotate(-ang);g.fillStyle=dn?"#D3DCE7":"#fff";g.strokeStyle=dn?"#9FB0C6":"#33435A";g.lineWidth=1.2;g.fillRect(-d,-d,2*d,2*d);g.strokeRect(-d,-d,2*d,2*d);g.restore();});
+  // mates
+  sn.mates.forEach(m=>{const c=COL[m.u],q=PE(m.now);
+    if(S.plan)dashed(g,m.plan.map(PE),hexA("#5B6B7F",.8),1.4,[1.5,3]);
+    if(S.ghost||m.inView)dashed(g,[m.now,...m.fut].map(PE),hexA(c,m.inView?.45:.25),6);
+    const pp=m.pred.map(PE);dashed(g,pp,c,2.4,[6,4]);arrowHead(g,pp[H-2],pp[H-1],c,9);dot(g,pp[0],5.5,"#fff",c,2.2);
+    if(m.inView){quad(g,q,-(m.yaw+ang),7.5,c,1,false);g.strokeStyle=c;g.lineWidth=1.4;g.strokeRect(q[0]-13,q[1]-13,26,26);
+      tag(g,q,`track · U${m.u}`,c,{dx:16,dy:-6,box:true});}
+    else if(S.ghost){quad(g,q,-(m.yaw+ang),7,c,.55,true);tag(g,q,`U${m.u} hidden (GT)`,hexA(c,.85),{dx:10,dy:-6,bold:false,size:11});}
+    tag(g,pp[H-1],`pred U${m.u}`,c,{dx:6,dy:20,bold:false,size:11});
+  });
+  quad(g,[ox,oy],-Math.PI/2,10,COL[o],1,false);
+  tag(g,[ox,oy],`U${o} (self)`,NAVY,{dx:14,dy:24,box:true});
+  g.fillStyle=MUTE;g.font="10.5px ui-monospace,Menlo,monospace";g.textAlign="right";g.fillText("↑ forward",W-8,16);g.textAlign="left";
+}
+
+// ---------- (c) onboard panoramic view (equirectangular, 200 deg)
+function drawCam(sn){
+  const [g,W,Hh]=setup($("cCam")), e=S.ep, o=S.obs; placed=[];
+  const alt=1.5, pitch=0, SPAN=200*Math.PI/180, k=W/SPAN, cx=W/2, cy=Hh*.38;
+  const psi=sn.myaw, cp=Math.cos(pitch), sp=Math.sin(pitch);
+  const fwd=[Math.cos(psi)*cp,Math.sin(psi)*cp,sp], rt=[Math.sin(psi),-Math.cos(psi),0], up=[-Math.cos(psi)*sp,-Math.sin(psi)*sp,cp];
+  const C=[sn.me[0],sn.me[1],alt];
+  const ang=p=>{const d=[p[0]-C[0],p[1]-C[1],(p[2]||0)-C[2]];const x=d[0]*rt[0]+d[1]*rt[1]+d[2]*rt[2],y=d[0]*up[0]+d[1]*up[1]+d[2]*up[2],z=d[0]*fwd[0]+d[1]*fwd[1]+d[2]*fwd[2];
+    return [Math.atan2(x,z),Math.atan2(y,Math.hypot(x,z)),Math.hypot(d[0],d[1],d[2])];};
+  const scr=a=>[cx+a[0]*k, cy-a[1]*k], LIM=106*Math.PI/180;
+  const line3=(pts,col,w,dash)=>{g.save();g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.lineCap="round";g.lineJoin="round";g.beginPath();let pen=false;
+    for(let q=0;q<pts.length-1;q++){const A=pts[q],B=pts[q+1],len=Math.hypot(B[0]-A[0],B[1]-A[1],(B[2]||0)-(A[2]||0)),n=Math.max(1,Math.ceil(len/.15));
+      for(let s=(q?1:0);s<=n;s++){const t=s/n,P=[A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t,(A[2]||0)+((B[2]||0)-(A[2]||0))*t],a=ang(P);
+        if(Math.abs(a[0])>LIM||a[2]<.05){pen=false;continue;}const p=scr(a);pen?g.lineTo(...p):g.moveTo(...p);pen=true;}}
+    g.stroke();g.restore();};
+  // sky / ground split along the true horizon curve
+  const hz=[];for(let s=0;s<=60;s++){const a=psi+LIM-2*LIM*s/60;hz.push(scr(ang([C[0]+1e4*Math.cos(a),C[1]+1e4*Math.sin(a),alt])));}
+  let gr=g.createLinearGradient(0,0,0,Hh*.5);gr.addColorStop(0,"#BFD0E3");gr.addColorStop(1,"#EEF3F8");g.fillStyle=gr;g.fillRect(0,0,W,Hh);
+  gr=g.createLinearGradient(0,Hh*.3,0,Hh);gr.addColorStop(0,"#E6EBF1");gr.addColorStop(1,"#C2CCD8");g.fillStyle=gr;
+  g.beginPath();hz.forEach((p,q)=>q?g.lineTo(...p):g.moveTo(...p));g.lineTo(W+5,Hh);g.lineTo(-5,Hh);g.closePath();g.fill();
+  dashed(g,hz,"rgba(11,37,69,.22)",1,[4,4]);
+  const [x0,x1]=DATA.xl,[y0,y1]=DATA.yl;
+  for(let x=Math.ceil(x0);x<=x1;x++)line3([[x,y0,0],[x,y1,0]],x%4===0?"#AEBCCD":"#D3DBE5",1);
+  for(let y=Math.ceil(y0);y<=y1;y++)line3([[x0,y,0],[x1,y,0]],y%4===0?"#AEBCCD":"#D3DBE5",1);
+  line3([[x0,y0,0],[x1,y0,0],[x1,y1,0],[x0,y1,0],[x0,y0,0]],"#7F93AB",1.6);
+  // sensor cone: tint inside 4 m, shade outside +-80 deg
+  const arc=[];for(let s=0;s<=40;s++){const a=psi-FOV+2*FOV*s/40;arc.push([C[0]+RNG*Math.cos(a),C[1]+RNG*Math.sin(a),0]);}
+  const ap=arc.map(p=>scr(ang(p)));g.beginPath();ap.forEach((p,q)=>q?g.lineTo(...p):g.moveTo(...p));g.lineTo(ap[ap.length-1][0],Hh);g.lineTo(ap[0][0],Hh);g.closePath();g.fillStyle=hexA(COL[o],.13);g.fill();
+  line3(arc,hexA(COL[o],.8),1.6,[6,4]);
+  const uL=cx-FOV*k,uR=cx+FOV*k;g.fillStyle="rgba(11,37,69,.10)";g.fillRect(0,0,uL,Hh);g.fillRect(uR,0,W-uR,Hh);
+  g.strokeStyle=hexA(COL[o],.7);g.setLineDash([3,4]);g.beginPath();g.moveTo(uL,24);g.lineTo(uL,Hh-22);g.moveTo(uR,24);g.lineTo(uR,Hh-22);g.stroke();g.setLineDash([]);
+  g.fillStyle="rgba(11,37,69,.55)";g.font="600 10.5px -apple-system,Helvetica,Arial";g.textAlign="center";
+  if(uL>70){g.fillText("outside",uL/2,40);g.fillText("outside",(uR+W)/2,40);}g.fillStyle=hexA(COL[o],.95);g.fillText("sensor cone 160°",cx,40);g.textAlign="left";
+  // azimuth ticks
+  g.fillStyle="rgba(11,37,69,.5)";g.font="10px ui-monospace,Menlo,monospace";g.textAlign="center";
+  for(let d=-90;d<=90;d+=30){const u=cx+d*Math.PI/180*k;g.fillRect(u-.5,Hh-30,1,6);g.fillText((d>0?"+":"")+d+"°",u,Hh-33);}g.textAlign="left";
+  // items, far to near
+  const items=[];
+  e.stations.forEach((s,q)=>{const a=ang([s[0],s[1],0]);if(Math.abs(a[0])>LIM)return;items.push({z:a[2],draw:()=>{const d=.25,dn=sn.done[q];
+      line3([[s[0]-d,s[1]-d,0],[s[0]+d,s[1]-d,0],[s[0]+d,s[1]+d,0],[s[0]-d,s[1]+d,0],[s[0]-d,s[1]-d,0]],dn?"#9FB0C6":"#33435A",1.4);
+      line3([[s[0],s[1],0],[s[0],s[1],.55]],dn?"#9FB0C6":"#33435A",1.8);
+      if(a[2]<10){const p=scr(ang([s[0],s[1],.62]));g.fillStyle=dn?"#9FB0C6":"#33435A";g.font=`600 ${Math.max(9,Math.min(13,40/a[2]))}px ui-monospace,Menlo,monospace`;g.textAlign="center";g.fillText(e.station_ids[q],p[0],p[1]-2);g.textAlign="left";}}});});
+  sn.mates.forEach(m=>{const c=COL[m.u],P3=m.now.concat([alt]),a=ang(P3);
+    items.push({z:a[2],draw:()=>{
+      if(S.plan)line3(m.plan.map(p=>[p[0],p[1],alt]),hexA("#5B6B7F",.85),1.5,[2,4]);
+      if(S.ghost||m.inView)line3([m.now,...m.fut].map(p=>[p[0],p[1],alt]),hexA(c,m.inView?.5:.28),Math.max(2.5,Math.min(10,28/Math.max(a[2],1))));
+      line3(m.pred.map(p=>[p[0],p[1],alt]),c,2.6,[7,5]);
+      const pe=m.pred[H-1],ae=ang([pe[0],pe[1],alt]);
+      if(Math.abs(ae[0])<LIM){line3([[pe[0],pe[1],0],[pe[0],pe[1],alt]],hexA(c,.5),1,[2,2]);const q=scr(ae),r=Math.max(3.5,Math.min(11,k*.12/Math.max(ae[2],.3)));dot(g,q,r,"#fff",c,2.2);
+        tag(g,q,`pred U${m.u} +2 s`,c,{dx:r+3,dy:4,bold:false,size:11});}
+      if(Math.abs(a[0])<LIM){const q=scr(a),s=Math.max(4,Math.min(26,k*.2/Math.max(a[2],.3)));
+        const hd=ang([m.now[0]+Math.cos(m.yaw)*.4,m.now[1]+Math.sin(m.yaw)*.4,alt]),h2=scr(hd),sa=Math.atan2(h2[1]-q[1],h2[0]-q[0]);
+        if(m.inView){line3([[m.now[0],m.now[1],0],P3],hexA(c,.6),1);quad(g,q,sa,s,c,1,false);const b=s*1.8+3;g.strokeStyle=c;g.lineWidth=2;g.strokeRect(q[0]-b,q[1]-b,2*b,2*b);
+          tag(g,[q[0]-b,q[1]-b],`TRACK (anon.) ${a[2].toFixed(1)} m`,c,{dx:0,dy:0,box:true,size:11});}
+        else if(S.ghost){quad(g,q,sa,s,c,.5,true);tag(g,q,`U${m.u} not sensed (GT)`,hexA(c,.9),{dx:s+4,dy:-4,bold:false,size:11});}}
+    }});});
+  items.sort((p,q)=>q.z-p.z).forEach(it=>it.draw());
+  // HUD
+  g.save();g.fillStyle="rgba(11,37,69,.80)";g.fillRect(0,0,W,24);g.fillStyle="#fff";g.font="600 11.5px ui-monospace,Menlo,monospace";
+  const det=sn.mates.filter(m=>m.inView).length;
+  g.fillText(`U${o} ONBOARD  ψ ${(((sn.myaw*180/Math.PI)%360+360)%360).toFixed(0).padStart(3,"0")}°  alt 1.5 m`,10,16);
+  g.textAlign="right";g.fillText(`tracks ${det}/3   t ${S.t.toFixed(2)} s`,W-10,16);g.textAlign="left";
+  g.strokeStyle="rgba(11,37,69,.6)";g.lineWidth=1;g.beginPath();g.moveTo(cx-14,cy);g.lineTo(cx-5,cy);g.moveTo(cx+5,cy);g.lineTo(cx+14,cy);g.moveTo(cx,cy-14);g.lineTo(cx,cy-5);g.moveTo(cx,cy+5);g.lineTo(cx,cy+14);g.stroke();
+  g.fillStyle="rgba(11,37,69,.80)";g.fillRect(0,Hh-22,W,22);g.fillStyle="#C9D6E6";g.font="10.5px ui-monospace,Menlo,monospace";
+  g.fillText("200° panoramic render of the replay · shaded = outside the 160° / 4 m sensor cone",10,Hh-7);g.restore();
+}
+
+// ---------- chart
+function drawChart(){
+  const [g,W,Hh]=setup($("cChart")), e=S.ep, se=S.series, T=e.t, tmax=T[T.length-1];
+  const ml=46, mr=14, mt=14, rast=12, mb=24+3*rast+20, ph=Hh-mt-mb;
+  const ymax=Math.min(12,Math.max(4,Math.ceil(Math.max(...se.flat().filter(Boolean).map(x=>Math.max(x.tf,x.pl)))*1.05)));
+  const X=t=>ml+(W-ml-mr)*t/tmax, Y=v=>mt+ph*(1-Math.min(v,ymax)/ymax);
+  g.fillStyle="#fff";g.fillRect(0,0,W,Hh);
+  g.strokeStyle=GRID;g.fillStyle=MUTE;g.font="10.5px ui-monospace,Menlo,monospace";g.textAlign="right";
+  for(let v=0;v<=ymax;v+=2){g.beginPath();g.moveTo(ml,Y(v));g.lineTo(W-mr,Y(v));g.stroke();g.fillText(v+"",ml-6,Y(v)+3);}
+  g.textAlign="center";for(let t=0;t<=tmax;t+=10){g.fillText(t+" s",X(t),Hh-6);}
+  g.save();g.translate(12,mt+ph/2);g.rotate(-Math.PI/2);g.textAlign="center";g.fillText("2 s error (m)",0,0);g.restore();
+  // late start shading
+  const lu=e.late, o=S.obs;
+  // lines
+  const draw=(fn,col,w,dash)=>{g.save();g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.beginPath();let pen=false;
+    se.forEach((row,i)=>{const v=fn(row);if(v==null){pen=false;return;}const p=[X(T[i]),Y(v)];pen?g.lineTo(...p):g.moveTo(...p);pen=true;});g.stroke();g.restore();};
+  const mean=(row,k)=>{const r=row.filter(Boolean);return r.length?r.reduce((s,x)=>s+x[k],0)/r.length:null;};
+  e.others[o].forEach((u,r)=>draw(row=>row[r]?row[r].tf:null,hexA(COL[u],.75),1.4));
+  draw(row=>mean(row,"pl"),"#8A97A8",2,[5,4]);
+  draw(row=>mean(row,"tf"),NAVY,2.6);
+  // visibility raster
+  const ry=mt+ph+22;
+  e.others[o].forEach((u,r)=>{const y=ry+r*rast;g.fillStyle="#F1F4F8";g.fillRect(ml,y,W-ml-mr,rast-3);
+    se.forEach((row,i)=>{if(row[r]&&row[r].v){g.fillStyle=COL[u];g.fillRect(X(T[i]),y,Math.max(1.5,X(T[Math.min(i+1,T.length-1)])-X(T[i])+.5),rast-3);}});
+    g.fillStyle=COL[u];g.font="600 10px ui-monospace,Menlo,monospace";g.textAlign="right";g.fillText(`U${u}${u===lu&&e.delay>0?"*":""}`,ml-6,y+rast-4);});
+  g.textAlign="left";g.fillStyle=MUTE;g.font="10px -apple-system,Helvetica,Arial";g.fillText("in view of U"+o+" (colored)",ml+4,ry-4);
+  // key marker + cursor
+  const c=CASES[S.ci];if(c.seed===e.seed){g.fillStyle=BLUE;const kx=X(c.key);g.beginPath();g.moveTo(kx,mt-2);g.lineTo(kx-5,mt-10);g.lineTo(kx+5,mt-10);g.closePath();g.fill();
+    g.setLineDash([2,3]);g.strokeStyle=hexA(BLUE,.6);g.beginPath();g.moveTo(kx,mt);g.lineTo(kx,mt+ph);g.stroke();g.setLineDash([]);}
+  const cxp=X(S.t);g.strokeStyle=NAVY;g.lineWidth=1.5;g.beginPath();g.moveTo(cxp,mt);g.lineTo(cxp,ry+3*rast);g.stroke();
+  S.chartX={X,ml,mr,W,tmax};
+}
+
+function legend(){
+  const sw=(svg)=>`<svg width="30" height="12" viewBox="0 0 30 12">${svg}</svg>`;
+  $("legend").innerHTML=[
+    [sw(`<line x1="2" y1="6" x2="28" y2="6" stroke="#88a" stroke-opacity=".5" stroke-width="6" stroke-linecap="round"/>`),"true next 2 s"],
+    [sw(`<line x1="2" y1="6" x2="22" y2="6" stroke="#445" stroke-width="2.4" stroke-dasharray="6 4"/><circle cx="24" cy="6" r="4" fill="#fff" stroke="#445" stroke-width="2"/>`),"Transformer prediction"],
+    [sw(`<line x1="2" y1="6" x2="28" y2="6" stroke="#5B6B7F" stroke-width="1.6" stroke-dasharray="1.5 3"/>`),"plan-only prior"],
+    [sw(`<line x1="2" y1="6" x2="28" y2="6" stroke="${NAVY}" stroke-width="2.6"/>`),"chart: Transformer (mean)"],
+    [sw(`<line x1="2" y1="6" x2="28" y2="6" stroke="#8A97A8" stroke-width="2" stroke-dasharray="5 4"/>`),"chart: plan only (mean)"],
+    [sw(`<rect x="2" y="2" width="26" height="8" fill="none" stroke="#0072B2" stroke-width="1.6"/>`),"sensed track (anonymous)"],
+    [sw(`<circle cx="15" cy="6" r="4.5" fill="#fff" stroke="#999" stroke-dasharray="2 1.5"/>`),"hidden truth (spectator only)"],
+  ].map(([s,t])=>`<span>${s}${t}</span>`).join("")+`<span style="margin-left:auto;color:${MUTE}">* = started late</span>`;
+}
+
+function readout(sn){
+  $("rows").innerHTML=sn.mates.map(m=>{
+    const st=m.inView?`<span class="st-in">● in view</span>`:(m.since>=90?`<span class="st-out">never seen</span>`:`<span class="st-out">lost ${m.since.toFixed(1)} s</span>`);
+    const a=m.tf<m.pl;
+    return `<tr><td><span class="chip" style="background:${COL[m.u]}"></span>U${m.u}${m.late?`<span class="late">late ${S.ep.delay.toFixed(0)} s</span>`:""}</td><td>${st}</td><td class="num ${a?"win":""}">${m.tf.toFixed(2)}</td><td class="num ${a?"":"win"}">${m.pl.toFixed(2)}</td></tr>`;}).join("");
+}
+
+function frame(){
+  const sn=snapshot();drawTop(sn);drawEgo(sn);drawCam(sn);drawChart();readout(sn);
+  $("clock").textContent=`t = ${S.t.toFixed(1)} s`;
+  const e=S.ep;$("sA").textContent=`seed ${e.seed} · ${e.outcome}`;
+  $("sB").textContent=`what U${S.obs} knows + prediction`;$("sC").textContent=`U${S.obs} · rendered`;
+}
+
+// ---------- results figures (static SVG)
+function figPred(){
+  const A=DATA.agg, groups=[["Teammates on schedule",A.on_schedule],["Late teammate",A.late]];
+  let s="", W=760, x0=44, gw=(W-x0-10)/2, ymax=6, ph=200, top=26;
+  const Y=v=>top+ph*(1-v/ymax);
+  for(let v=0;v<=ymax;v+=2){s+=`<line x1="${x0}" x2="${W-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${x0-6}" y="${Y(v)+4}" font-size="11" text-anchor="end" fill="${MUTE}" font-family="ui-monospace,Menlo">${v}</text>`;}
+  s+=`<text x="12" y="${top+ph/2}" font-size="11" fill="${MUTE}" transform="rotate(-90 12 ${top+ph/2})" text-anchor="middle">error (m)</text>`;
+  groups.forEach(([name,rows],gi)=>{const gx=x0+gi*gw+10, bw=gw/4;
+    s+=`<text x="${gx}" y="14" font-size="13" font-weight="600" fill="${NAVY}">${name}</text>`;
+    rows.forEach((r,k)=>{const bx=gx+k*bw;
+      const b1=bx+bw*.14, b2=bx+bw*.47, w=bw*.33;
+      s+=`<rect x="${b1}" y="${Y(r.plan)}" width="${w}" height="${Y(0)-Y(r.plan)}" fill="#C9D6E6" stroke="#9FB0C6"/>`;
+      s+=`<rect x="${b2}" y="${Y(r.tf)}" width="${w}" height="${Y(0)-Y(r.tf)}" fill="${r.tf<r.plan?BLUE:"#6E9BC6"}"/>`;
+      s+=`<text x="${b1+w/2}" y="${Y(r.plan)-4}" font-size="11" text-anchor="middle" fill="${MUTE}" font-family="ui-monospace,Menlo">${r.plan.toFixed(1)}</text>`;
+      s+=`<text x="${b2+w/2}" y="${Y(r.tf)-4}" font-size="11.5" font-weight="700" text-anchor="middle" fill="${NAVY}" font-family="ui-monospace,Menlo">${r.tf.toFixed(1)}</text>`;
+      s+=`<text x="${bx+bw*.47}" y="${Y(0)+16}" font-size="11.5" text-anchor="middle" fill="#2D3A4A">${r.label}</text>`;
+      s+=`<text x="${bx+bw*.47}" y="${Y(0)+31}" font-size="10.5" text-anchor="middle" fill="${MUTE}" font-family="ui-monospace,Menlo">${r.share.toFixed(0)}% time</text>`;});
+  });
+  s+=`<rect x="${W-250}" y="${top+2}" width="12" height="10" fill="#C9D6E6" stroke="#9FB0C6"/><text x="${W-234}" y="${top+11}" font-size="11.5" fill="#2D3A4A">plan only</text>`;
+  s+=`<rect x="${W-160}" y="${top+2}" width="12" height="10" fill="${BLUE}"/><text x="${W-144}" y="${top+11}" font-size="11.5" fill="#2D3A4A">Transformer</text>`;
+  $("figPred").innerHTML=s;
+}
+function wilson(k,n){const z=1.96,p=k/n,d=1+z*z/n,c=(p+z*z/(2*n))/d,h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;return[c-h,c+h];}
+function figTask(){
+  const rows=[["Private filter (own view only)",23,"priv"],["Transformer, always",30,"tf"],["Plan + private self",32,"priv"],["Privileged truth (reference)",39,"ref"],
+    ["Transformer ≤ 2 s, else public",40,"tf"],["Shared public estimate",41,"pub"],["Fixed schedule",43,"pub"]];
+  const col={pub:NAVY,tf:BLUE,priv:"#C9D6E6",ref:"#E2E8F0"}, W=600, x0=250, bw=W-x0-60, rh=36, top=8;
+  let s="";for(let v=0;v<=100;v+=25){const x=x0+bw*v/100;s+=`<line x1="${x}" x2="${x}" y1="${top}" y2="${top+rows.length*rh}" stroke="${GRID}"/><text x="${x}" y="${top+rows.length*rh+15}" font-size="10.5" text-anchor="middle" fill="${MUTE}" font-family="ui-monospace,Menlo">${v}%</text>`;}
+  rows.forEach(([lab,k,gp],i)=>{const y=top+i*rh+6,[lo,hi]=wilson(k,60);
+    s+=`<text x="${x0-8}" y="${y+16}" font-size="12" text-anchor="end" fill="#2D3A4A">${lab}</text>`;
+    s+=`<rect x="${x0}" y="${y}" width="${bw*k/60}" height="${rh-12}" fill="${col[gp]}" ${gp==="priv"||gp==="ref"?'stroke="#9FB0C6"':""}/>`;
+    s+=`<line x1="${x0+bw*lo}" x2="${x0+bw*hi}" y1="${y+(rh-12)/2}" y2="${y+(rh-12)/2}" stroke="#33435A" stroke-width="1.3"/>`;
+    s+=`<text x="${x0+bw*hi+6}" y="${y+16}" font-size="12" font-weight="700" fill="${gp==="pub"?NAVY:"#33435A"}" font-family="ui-monospace,Menlo">${k}/60</text>`;});
+  $("figTask").setAttribute("viewBox",`0 0 ${W} ${top+rows.length*rh+22}`);$("figTask").innerHTML=s;
+}
+
+// ---------- UI
+function loadCase(ci,keepT){
+  const c=CASES[ci];S.ci=ci;S.ep=EP[c.seed];S.obs=c.obs;S.t=keepT??c.start;S.series=series();
+  document.querySelectorAll(".case").forEach((b,k)=>b.classList.toggle("on",k===ci));
+  $("cTitle").textContent=c.title;$("cText").textContent=c.text;obsButtons();frame();
+}
+function obsButtons(){$("obs").innerHTML=[0,1,2,3].map(u=>`<button data-u="${u}" class="${u===S.obs?"on":""}" style="${u===S.obs?`color:${COL[u]}`:""}">U${u}</button>`).join("");
+  $("obs").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.obs=+b.dataset.u;S.series=series();obsButtons();frame();});}
+function buildCases(){
+  $("cases").innerHTML=CASES.map((c,k)=>{const e=EP[c.seed];return `<button class="case"><span class="num">CASE ${k+1}</span><span class="tag ${c.good?"good":"bad"}">${c.good?"works":"fails"}</span>
+    <div class="ttl">${c.title}</div><div class="meta">seed ${c.seed} · observer U${c.obs}<br>late U${e.late} +${e.delay.toFixed(0)} s · ${e.outcome}</div></button>`;}).join("");
+  document.querySelectorAll(".case").forEach((b,k)=>b.onclick=()=>loadCase(k));
+}
+function setPlay(p){S.playing=p;$("play").textContent=p?"❚❚ Pause":"▶ Play";}
+let last=null;
+function tick(ts){if(S.playing){const dt=last==null?0:(ts-last)/1000;S.t+=dt*S.speed;const tm=S.ep.t[S.ep.t.length-1];if(S.t>=tm){S.t=tm;setPlay(false);}frame();}last=ts;requestAnimationFrame(tick);}
+function init(){
+  buildCases();legend();figPred();figTask();
+  $("play").onclick=()=>{if(!S.playing&&S.t>=S.ep.t[S.ep.t.length-1]-.01)S.t=0;setPlay(!S.playing);};
+  $("key").onclick=()=>{setPlay(false);S.t=CASES[S.ci].key;frame();};
+  $("speed").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.speed=+b.dataset.v;$("speed").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));});
+  $("optPlan").onchange=e=>{S.plan=e.target.checked;frame();};$("optTrail").onchange=e=>{S.trail=e.target.checked;frame();};$("optGhost").onchange=e=>{S.ghost=e.target.checked;frame();};
+  const cv=$("cChart");let drag=false;const seek=ev=>{const r=cv.getBoundingClientRect(),c=S.chartX;S.t=Math.max(0,Math.min(c.tmax,(ev.clientX-r.left-c.ml)/(c.W-c.ml-c.mr)*c.tmax));frame();};
+  cv.onpointerdown=ev=>{drag=true;cv.setPointerCapture(ev.pointerId);seek(ev);};cv.onpointermove=ev=>{if(drag)seek(ev);};cv.onpointerup=()=>drag=false;
+  window.addEventListener("keydown",ev=>{if(ev.key===" "){ev.preventDefault();$("play").click();}
+    else if(ev.key==="ArrowRight"){setPlay(false);S.t=Math.min(S.t+.25,S.ep.t[S.ep.t.length-1]);frame();}
+    else if(ev.key==="ArrowLeft"){setPlay(false);S.t=Math.max(0,S.t-.25);frame();}
+    else if(ev.key>="1"&&ev.key<="6"){loadCase(+ev.key-1);}
+    else if(ev.key==="k"||ev.key==="K"){$("key").click();}});
+  window.addEventListener("resize",frame);
+  loadCase(0);requestAnimationFrame(tick);
+}
+init();
+</script>
+</body>
+</html>
