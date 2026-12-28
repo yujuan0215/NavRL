@@ -49,8 +49,11 @@ section{margin:34px 0}
 .rq{margin:10px 0 0;padding-left:0;list-style:none}
 .rq li{margin:8px 0;padding:10px 14px;background:var(--paper);border-left:4px solid var(--blue);border-radius:0}
 .rq b{color:var(--blue)}
-.pf{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr);gap:22px;align-items:start}
-.cons{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.pf-bot{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:22px;margin-top:16px;align-items:start}
+.grid-mf>section{display:flex;flex-direction:column}
+.grid-mf>section>.card{flex:1}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+.cons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin-top:8px}
 .cons div{border-left:4px solid var(--navy);padding:4px 10px;border-radius:0}
 .cons b{display:block;font-size:15px}
 .cons span{color:var(--mute);font-size:14px}
@@ -85,7 +88,7 @@ ul.notes li{margin:6px 0}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 
 /* pipeline */
-.pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.pipe{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0 0}
 .pipe div{border:1.5px solid var(--navy);border-radius:8px;padding:8px 10px;font-size:13.5px;line-height:1.35;background:#fff}
 .pipe div b{display:block;font-size:14px}
 .pipe .train{border-color:#7E57C2;background:#F4F0FB}
@@ -118,7 +121,7 @@ body.present .pkeys{display:block}
 .lb.open{display:flex}
 .lb img{max-width:96vw;max-height:92vh;background:#fff;border-radius:8px;padding:10px}
 footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
-@media (max-width:900px){.grid2,.grid-mf,.pf,.take{grid-template-columns:1fr}.scen,.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}.mast h1{font-size:24px}}
+@media (max-width:900px){.grid2,.grid-mf,.pf-bot,.split,.take{grid-template-columns:1fr}.scen,.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}.mast h1{font-size:24px}}
 </style>
 </head>
 <body>
@@ -161,18 +164,22 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
 
 <section id="problem">
   <h2 class="sec-h">Problem Formulation</h2>
-  <div class="card pf">
+  <div class="card">
     <img class="zoom" src="assets/problem.png" alt="Mission start versus 6 of 12 stations completed">
+    <div class="pf-bot">
     <div>
       <div class="sub-h" style="font-size:18px">Goal</div>
       <div>Coordinate four UAVs to service all 12 stations and return safely to their bases within the time limit.</div>
-      <div class="sub-h" style="font-size:18px;margin-top:14px">Constraints</div>
+    </div>
+    <div>
+      <div class="sub-h" style="font-size:18px">Constraints</div>
       <div class="cons">
         <div><b>No communication</b><span>no messages between UAVs</span></div>
         <div><b>Partial observation</b><span>160° vision, 4 m range, no IDs</span></div>
         <div><b>Hidden disturbances</b><span>private start delays, faults</span></div>
         <div><b>Shared prior only</b><span>public plan + station board</span></div>
       </div>
+    </div>
     </div>
   </div>
 </section>
@@ -199,10 +206,10 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
   </div>
 </section>
 
-<div class="grid2">
 <section id="rl">
   <div class="card">
     <h3 class="sub-h">Navigation Reinforcement Learning</h3>
+    <div class="split"><div>
     <ul class="notes" style="margin-top:0">
       <li><b>Goal:</b> test how far one RL policy can fly safely on its own sensing.</li>
       <li><b>Setup:</b> the same weights fly 256 runs in every scene; S2 and S3 use random station routes, no coordination.</li>
@@ -218,26 +225,30 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
       <div class="train"><b>PPO update</b>clip 0.2, lr 3e-4, 4 epochs</div>
       <div class="train"><b>Action rate</b>10 Hz; purple = training only</div>
     </div>
+    </div><div>
     <svg class="chart" id="rlChart" viewBox="0 0 560 300" role="img" aria-label="RL success rate by scenario"></svg>
     <label class="toggle"><input type="checkbox" id="cc"> Show S1 with a hand-written collision check (uses the shelf map; not used in any table)</label>
     <ul class="notes">
       <li><b>The warehouse is much harder:</b> success drops with one UAV and with four.</li>
       <li><b>Almost every failure is a collision:</b> moving boxes with one UAV, other UAVs with four.</li>
     </ul>
+    </div></div>
   </div>
 </section>
 
 <section id="wm">
   <div class="card">
     <h3 class="sub-h">World Model Design</h3>
+    <div class="split" style="align-items:center"><div>
     <img class="zoom" src="assets/world_model.png" alt="Belief Transformer architecture and prediction error result">
-    <p class="hint">Click the figure to enlarge. Hover the chart below for exact values.</p>
+    <p class="hint">Click the figure to enlarge. Hover the chart for exact values.</p>
+    <p style="margin:10px 0 0">While a teammate is in view or was seen &lt; 2 s ago, the 2 s prediction error drops from <b>2.73 m</b> to <b>0.77 m</b> (<b>−72%</b>). In that zone (8.3% of the time), rule-based navigation success rises from 30/60 to 40/60.</p>
+    </div><div>
     <svg class="chart" id="wmChart" viewBox="0 0 560 300" role="img" aria-label="2 s prediction error versus time since teammate was last seen"></svg>
     <div class="legend"><span><i style="background:var(--blue)"></i>Transformer</span><span><i style="background:#9AA5B4"></i>Plan-only prior</span><span><i style="background:#FFF1CC;border:1px solid #E8C877"></i>Zone where the Transformer is used</span></div>
-    <p style="margin:10px 0 0">While a teammate is in view or was seen &lt; 2 s ago, the 2 s prediction error drops from <b>2.73 m</b> to <b>0.77 m</b> (<b>−72%</b>). In that zone (8.3% of the time), rule-based navigation success rises from 30/60 to 40/60.</p>
+    </div></div>
   </div>
 </section>
-</div>
 
 <section id="traj">
   <div class="card">

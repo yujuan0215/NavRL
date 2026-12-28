@@ -105,7 +105,7 @@ table.rt{width:100%;border-collapse:collapse;font:13px/1.2 var(--mono)}
 .tour{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;margin-top:12px;padding:10px 14px;background:var(--navy);color:#fff;border-radius:6px;box-shadow:0 4px 14px rgba(11,37,69,.18)}
 .tour.off{display:none}
 .tour .stp{font:700 12px/1 var(--mono);color:var(--sky);white-space:nowrap;min-width:54px}
-.tour .cap{font:500 19px/1.35 var(--sans);flex:1;letter-spacing:.005em;height:2.7em;display:flex;align-items:center;overflow:hidden}
+.tour .cap{font:500 clamp(15px,1.25vw,20px)/1.35 var(--sans);flex:1;min-width:0;letter-spacing:.005em;min-height:2.7em;display:flex;align-items:center}
 .tour .cap b{color:#8FD3FF;font-weight:700}
 .tour button{font:600 13px/1 var(--sans);background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:4px;padding:8px 12px;cursor:pointer;white-space:nowrap}
 .tour button:hover{background:rgba(255,255,255,.2)}
@@ -140,7 +140,7 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;b
 
   <div class="tour" id="tour"><span class="stp" id="tStep"></span><span class="cap" id="tCap"></span>
     <span class="dots" id="tDots"></span><button id="tPrev">◀ Back</button><button id="tNext">Next ▶</button>
-    <span class="hint">PgDn / N next · PgUp / B back<br>P hide captions</span></div>
+    <span class="hint">PgDn next · PgUp back<br>P hide</span></div>
   <div class="stage">
     <div class="panel"><div class="ph"><div class="t"><i>(a)</i>Top-down · spectator</div><div class="s" id="sA">ground truth for reference</div></div><div class="cv"><canvas id="cTop"></canvas></div></div>
     <div class="panel"><div class="ph"><div class="t"><i>(b)</i>Observer's view · heading up</div><div class="s" id="sB"></div></div><div class="cv"><canvas id="cEgo"></canvas></div></div>
@@ -582,18 +582,18 @@ function bindHover(){
 
 // ---------- presenter tour: one sentence per step
 const TOUR=[
- {c:0,t:47.0,f:null,hl:[],txt:"Each UAV sees only a <b>160°, 4 m cone</b>. Can it predict teammates it <b>cannot see</b>? One held-out episode, observer <b>U0</b>."},
- {c:0,t:47.0,f:null,hl:["a"],txt:"<b>(a) Spectator view</b>: everyone's true position. Drawn for the audience only; U0 never receives it."},
- {c:0,t:47.0,f:null,hl:["a"],txt:"<b>Shaded wedge</b> = U0's sensor cone. <b>Squares</b> = 12 task stations (grey = done). <b>Triangles</b> = home bases."},
- {c:0,t:47.0,f:null,hl:["b"],txt:"<b>(b) What U0 knows</b>, heading up: its cone, what it sees, and its prediction for each teammate."},
- {c:0,t:47.0,f:1,hl:["howto","b"],txt:"<b>Dashed</b> = Transformer prediction (next 2 s) · <b>thick light line</b> = true path · <b>dotted grey</b> = schedule only."},
- {c:0,t:47.0,f:null,hl:["c"],txt:"<b>(c) First-person</b>: a rendered 200° view from U0. The <b>shaded sides</b> are outside its sensor cone."},
- {c:0,t:52.3,f:1,hl:["stage"],txt:"t = 52 s: U1 enters the cone and gets a <b>detection box</b>. The prediction now matches the true path: <b>0.3 m</b> (schedule: 10 m)."},
- {c:0,t:52.3,f:null,hl:["table"],txt:"<b>Table</b>: each teammate's sensor status and current 2 s error, <b>Transformer vs. schedule only</b>."},
- {c:0,t:52.3,f:null,hl:["chart"],txt:"<b>Chart</b>: 2 s error over the whole episode. <b>Navy</b> = Transformer, <b>grey dashed</b> = schedule only."},
- {c:0,t:52.3,f:null,hl:["chart"],txt:"<b>Coloured bars</b> = when each teammate is seen. While a teammate is in view, its error falls to <b>near zero</b>."},
- {c:0,t:52.3,f:null,hl:["ctrl"],txt:"<b>Controls</b>: play, speed, switch observer, and toggle the schedule line, trails and hidden truth."},
- {c:-1,hl:["results"],txt:"<b>Accurate when it sees, unreliable after 10 s unseen.</b> Used only ≤ 2 s after a sighting: <b>40/60</b>, on par with the shared estimate (41/60)."},
+ {c:0,t:47.0,f:null,hl:[],txt:"Can a UAV predict teammates it <b>cannot see</b>?"},
+ {c:0,t:47.0,f:null,hl:["a"],txt:"<b>(a)</b> True positions of everyone, for the audience only."},
+ {c:0,t:47.0,f:null,hl:["a"],txt:"<b>Blue wedge</b> = U0's sensor (160°, 4 m). <b>Squares</b> = task stations."},
+ {c:0,t:47.0,f:null,hl:["b"],txt:"<b>(b)</b> What U0 itself knows."},
+ {c:0,t:47.0,f:1,hl:["howto","b"],txt:"<b>Dashed</b> = predicted · <b>thick line</b> = true · <b>dotted</b> = schedule only."},
+ {c:0,t:47.0,f:null,hl:["c"],txt:"<b>(c)</b> U0's first-person view. Grey sides are out of sight."},
+ {c:0,t:52.3,f:1,hl:["stage"],txt:"U1 comes into view: prediction error <b>0.3 m</b> (schedule only: 10 m)."},
+ {c:0,t:52.3,f:null,hl:["table"],txt:"<b>Table</b>: live error for each teammate."},
+ {c:0,t:52.3,f:null,hl:["chart"],txt:"<b>Chart</b>: error over time. <b>Navy</b> = Transformer, <b>grey</b> = schedule only."},
+ {c:0,t:52.3,f:null,hl:["chart"],txt:"<b>Coloured bars</b> = teammate in view. Then the error drops <b>near zero</b>."},
+ {c:0,t:52.3,f:null,hl:["ctrl"],txt:"<b>Controls</b>: play, speed, switch observer."},
+ {c:-1,hl:["results"],txt:"<b>Precise when it sees, unreliable when it can't.</b> So use it only right after a sighting."},
 ];
 const HL={a:()=>$("cTop").closest(".panel"),b:()=>$("cEgo").closest(".panel"),c:()=>$("cCam").closest(".panel"),stage:()=>document.querySelector(".stage"),
   table:()=>$("rows").closest(".panel"),chart:()=>$("cChart"),ctrl:()=>document.querySelector(".ctrl"),howto:()=>$("howto"),results:()=>document.querySelector("#results .res")};
