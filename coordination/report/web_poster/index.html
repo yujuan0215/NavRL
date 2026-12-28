@@ -301,8 +301,8 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
       <div class="cue-nav"><button id="cuePrev">← Back</button><button id="cueNext">Next →</button></div>
     </div>
     <div class="split" style="align-items:center"><div>
-    <div class="figbox"><img class="zoom" src="assets/world_model.png" alt="Belief Transformer architecture and prediction error result"><div class="hl" id="wmHl"></div></div>
-    <p class="hint">Click or tap the figure to enlarge. Hover or tap the chart for exact values.</p>
+    <div class="figbox"><img class="zoom" src="assets/world_model_a.png" alt="Belief Transformer architecture: inputs, encoder, decoder, and per-teammate outputs"><div class="hl" id="wmHl"></div></div>
+    <p class="hint">Click or tap the figure to enlarge. Hover or tap the chart on the right for exact values.</p>
     <p style="margin:10px 0 0">While a teammate is in view or was seen &lt; 2 s ago, the 2 s prediction error drops from <b>2.73 m</b> to <b>0.77 m</b> (<b>−72%</b>). In that zone (8.3% of the time), rule-based navigation success rises from 30/60 to 40/60.</p>
     </div><div>
     <svg class="chart" id="wmChart" viewBox="0 0 560 300" role="img" aria-label="2 s prediction error versus time since teammate was last seen"></svg>
@@ -437,10 +437,10 @@ document.getElementById('cc').onchange=rl;rl();
 /* World Model walkthrough */
 const CUES=[
  {t:'The problem',box:null,chart:false,li:['Drones <b>cannot communicate</b>','Each must still know where teammates are <b>now</b> and where they go <b>next</b>','So every drone keeps its own <b>world model</b> of its teammates'],k:'Teammates are estimated only from what the drone can sense by itself.'},
- {t:'Inputs',box:[0,13,17.8,74],chart:false,li:['Own state over the last <b>2 s</b>','<b>Anonymous tracks</b>: 160°, 4 m, no IDs — it sees an object, not which teammate','<b>Station board</b>: which stations are done or pending'],k:'All three inputs are available on board.'},
- {t:'Encoder → Decoder',box:[19,13,28.5,84],chart:false,li:['The encoder mixes all inputs with <b>self-attention</b>','Each teammate has one <b>query</b>, built from its initial task in the shared plan','The decoder reads the encoder memory through <b>cross-attention</b>'],k:'Each teammate query asks: given what I sense, where are you?'},
- {t:'Outputs',box:[48,13,15,75],chart:false,li:['<b>Identity pointer</b>: which track is which teammate','<b>Trajectory head</b>: position over the next 2 s, mean ± uncertainty','<b>Intent head</b>: the teammate\'s next station'],k:'True teammate positions are used only as training labels and for scoring, never as input.'},
- {t:'Result: −72%',box:[68.5,16,10.8,62],chart:true,li:['Teammate in view or seen <b>&lt; 2 s</b> ago: error drops <b>72%</b> (2.73 → 0.77 m)','After 2 s both are similar, so we switch to the <b>public plan</b> estimate','With this switch, task success rises from <b>30/60 to 40/60</b>'],k:'Right after a teammate is seen, the Transformer predicts it far more accurately than the plan alone.'}];
+ {t:'Inputs',box:[0,13,28.0,74],chart:false,li:['Own state over the last <b>2 s</b>','<b>Anonymous tracks</b>: 160°, 4 m, no IDs — it sees an object, not which teammate','<b>Station board</b>: which stations are done or pending'],k:'All three inputs are available on board.'},
+ {t:'Encoder → Decoder',box:[29.9,13,44.9,84],chart:false,li:['The encoder mixes all inputs with <b>self-attention</b>','Each teammate has one <b>query</b>, built from its initial task in the shared plan','The decoder reads the encoder memory through <b>cross-attention</b>'],k:'Each teammate query asks: given what I sense, where are you?'},
+ {t:'Outputs',box:[75.5,13,22.8,75],chart:false,li:['<b>Identity pointer</b>: which track is which teammate','<b>Trajectory head</b>: position over the next 2 s, mean ± uncertainty','<b>Intent head</b>: the teammate\'s next station'],k:'True teammate positions are used only as training labels and for scoring, never as input.'},
+ {t:'Result: −72%',box:null,chart:true,li:['Teammate in view or seen <b>&lt; 2 s</b> ago: error drops <b>72%</b> (2.73 → 0.77 m)','After 2 s both are similar, so we switch to the <b>public plan</b> estimate','With this switch, task success rises from <b>30/60 to 40/60</b>'],k:'Right after a teammate is seen, the Transformer predicts it far more accurately than the plan alone.'}];
 let cueI=0;
 const hl=document.getElementById('wmHl'),wmC=document.getElementById('wmChart'),steps=document.getElementById('cueSteps');
 CUES.forEach((c,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+c.t;b.onclick=()=>showCue(i);steps.appendChild(b);});
