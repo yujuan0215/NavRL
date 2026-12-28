@@ -120,7 +120,35 @@ body.present .pkeys{display:block}
 .lb{position:fixed;inset:0;background:rgba(10,20,35,.88);display:none;align-items:center;justify-content:center;z-index:60;cursor:zoom-out;padding:24px}
 .lb.open{display:flex}
 .lb img{max-width:96vw;max-height:92vh;background:#fff;border-radius:8px;padding:10px}
+.mobile-only{display:none}
+.tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
+@media (max-width:640px){
+  .wrap{padding:0 14px}
+  .mast .wrap{flex-direction:column;align-items:flex-start;gap:14px;padding-top:20px;padding-bottom:18px}
+  .logo{width:64px;height:64px}
+  .mast h1{font-size:22px!important}
+  .mast .authors{font-size:14px}.mast .aff{font-size:13px}
+  nav .wrap{height:48px}
+  nav #presentBtn{display:none}
+  section{margin:22px 0}
+  .sec-h{font-size:20px;margin-bottom:12px}
+  .sub-h{font-size:18px}
+  .card{padding:16px 14px;border-radius:10px}
+  .abstract{font-size:16px}
+  .cons{grid-template-columns:1fr}
+  .pipe{grid-template-columns:1fr 1fr;gap:6px}
+  .pipe div{font-size:12.5px;padding:7px 8px}
+  table{font-size:13px}
+  th,td{padding:7px 6px}
+  .col-how{display:none}
+  .take .big{font-size:28px}
+  .chart text{font-size:17px}
+  .chart text.sm{font-size:13px}
+  .mobile-only{display:block}
+  .replay{height:640px}
+  .lb{padding:6px}.lb img{max-width:100vw;padding:4px}
+}
 @media (max-width:900px){.grid2,.grid-mf,.pf-bot,.split,.take{grid-template-columns:1fr}.scen,.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}.mast h1{font-size:24px}}
 </style>
 </head>
@@ -243,7 +271,7 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
     <h3 class="sub-h">World Model Design</h3>
     <div class="split" style="align-items:center"><div>
     <img class="zoom" src="assets/world_model.png" alt="Belief Transformer architecture and prediction error result">
-    <p class="hint">Click the figure to enlarge. Hover the chart for exact values.</p>
+    <p class="hint">Click or tap the figure to enlarge. Hover or tap the chart for exact values.</p>
     <p style="margin:10px 0 0">While a teammate is in view or was seen &lt; 2 s ago, the 2 s prediction error drops from <b>2.73 m</b> to <b>0.77 m</b> (<b>−72%</b>). In that zone (8.3% of the time), rule-based navigation success rises from 30/60 to 40/60.</p>
     </div><div>
     <svg class="chart" id="wmChart" viewBox="0 0 560 300" role="img" aria-label="2 s prediction error versus time since teammate was last seen"></svg>
@@ -259,6 +287,7 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
       <button class="btn on" data-tab="live">Interactive replay</button>
       <button class="btn" data-tab="fig">Poster figure</button>
     </div>
+    <p class="mobile-only hint" style="margin:0 0 10px">The interactive replay is built for a wide screen. On a phone, <a href="replay.html" target="_blank" rel="noopener">open it full screen</a> and turn the phone sideways.</p>
     <div id="tab-live"><iframe class="replay" src="replay.html" title="Interactive trajectory replay" loading="lazy"></iframe></div>
     <div id="tab-fig" style="display:none"><img class="zoom" src="assets/trajectory.png" alt="Trajectory prediction poster figure"></div>
   </div>
@@ -272,12 +301,12 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
       <li>All rows share one takeover rule and differ only in how they guess who is late.</li>
     </ul>
     <div class="grid2" style="margin-top:14px;align-items:center">
-      <table>
-        <tr><th>Method</th><th>How it decides to take a teammate's station</th><th class="n">S2 Open</th><th class="n">S3 Warehouse</th></tr>
-        <tr><td><b>Fixed schedule</b></td><td>assumes everyone is on time</td><td class="n">125/128 (98%)</td><td class="n">78/128 (61%)</td></tr>
-        <tr><td><b>Common public estimate</b></td><td>infers delay from the station board</td><td class="n">124/128 (97%)</td><td class="n">70/128 (55%)</td></tr>
-        <tr><td><b>Transformer when reliable + public</b></td><td>model if just seen, else public</td><td class="n">113/128 (88%)</td><td class="n">69/128 (54%)</td></tr>
-      </table>
+      <div class="tbl-wrap"><table>
+        <tr><th>Method</th><th class="col-how">How it decides to take a teammate's station</th><th class="n">S2 Open</th><th class="n">S3 Warehouse</th></tr>
+        <tr><td><b>Fixed schedule</b></td><td class="col-how">assumes everyone is on time</td><td class="n">125/128 (98%)</td><td class="n">78/128 (61%)</td></tr>
+        <tr><td><b>Common public estimate</b></td><td class="col-how">infers delay from the station board</td><td class="n">124/128 (97%)</td><td class="n">70/128 (55%)</td></tr>
+        <tr><td><b>Transformer when reliable + public</b></td><td class="col-how">model if just seen, else public</td><td class="n">113/128 (88%)</td><td class="n">69/128 (54%)</td></tr>
+      </table></div>
       <svg class="chart" id="finChart" viewBox="0 0 520 280" role="img" aria-label="Mission success by method and scenario"></svg>
     </div>
     <ul class="notes">
@@ -346,7 +375,7 @@ function rl(){const svg=document.getElementById('rlChart');svg.innerHTML='';cons
   const r=el('rect',{x,y,width:bw,height:B-y,rx:4,fill:alt?'#D4A537':(k%2? '#13294B':'#1F5596')},svg);
   el('text',{x:x+bw/2,y:y-7,'text-anchor':'middle','font-size':14,'font-weight':700,fill:'#13294B'},svg,Math.round(p)+'%');
   el('text',{x:x+bw/2,y:B+18,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#1B2430'},svg,s[0]);
-  el('text',{x:x+bw/2,y:B+34,'text-anchor':'middle','font-size':11.5,fill:'#5B6B7F'},svg,s[1]);
+  el('text',{x:x+bw/2,y:B+36,'text-anchor':'middle','font-size':11.5,fill:'#5B6B7F',class:'sm'},svg,s[1]);
   hover(r,`${s[0]} ${s[1]}: ${n}/${s[4]}`+(alt?' (with collision check)':` · failure: ${s[5]}`));});}
 document.getElementById('cc').onchange=rl;rl();
 
@@ -372,8 +401,10 @@ document.getElementById('cc').onchange=rl;rl();
  ["S2 Open","S3 Warehouse"].forEach((g,gi)=>{const gx=L+40+gi*230;el('text',{x:gx+95,y:B+20,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#1B2430'},svg,g);
   m.forEach((r,k)=>{const n=r[1+gi],p=n/128*100,y=B-(B-T)*p/100,x=gx+k*65;const b=el('rect',{x,y,width:55,height:B-y,rx:4,fill:r[3]},svg);
    el('text',{x:x+27.5,y:y-6,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#13294B'},svg,Math.round(p)+'%');hover(b,`${r[0]} · ${g}: ${n}/128`);});});
- m.forEach((r,k)=>{el('rect',{x:L+10+k*160,y:B+34,width:12,height:12,rx:3,fill:r[3]},svg);el('text',{x:L+28+k*160,y:B+44,'font-size':12,fill:'#5B6B7F'},svg,r[0]);});})();
+ m.forEach((r,k)=>{el('rect',{x:L+10+k*160,y:B+34,width:12,height:12,rx:3,fill:r[3]},svg);el('text',{x:L+28+k*160,y:B+44,'font-size':12,fill:'#5B6B7F',class:'sm'},svg,r[0]);});})();
 
+/* phones: start on the static figure */
+if(window.matchMedia('(max-width:640px)').matches){const f=document.querySelector('[data-tab="fig"]');setTimeout(()=>f&&f.click(),0);}
 /* tabs */
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('on',x===b));document.getElementById('tab-live').style.display=b.dataset.tab==='live'?'':'none';document.getElementById('tab-fig').style.display=b.dataset.tab==='fig'?'':'none';});
 
