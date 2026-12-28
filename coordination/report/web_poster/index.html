@@ -128,7 +128,9 @@ body.present .pkeys{display:block}
 .cue-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .cue-n{font:700 12px var(--mono);color:#8FA6C4}
 .cue-where{font-weight:700;color:var(--gold)}
-.cue-dots{display:flex;gap:5px;margin-left:auto}
+.cue-steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.cue-steps button{font:600 13px var(--sans);background:transparent;color:#BFD4EE;border:1px solid rgba(255,255,255,.25);border-radius:999px;padding:5px 12px;cursor:pointer}
+.cue-steps button.on{background:var(--gold);border-color:var(--gold);color:var(--navy)}
 .cue-dots i{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.25);cursor:pointer}
 .cue-dots i.on{background:var(--gold)}
 .cue ul{margin:10px 0 8px;padding-left:20px;font-size:18px;line-height:1.5}
@@ -291,12 +293,9 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
 <section id="wm">
   <div class="card">
     <h3 class="sub-h">World Model Design</h3>
-    <div class="cue-bar">
-      <button class="btn" id="cueBtn">Speaker cues</button>
-      <button class="btn" id="cueLang" style="display:none">中文</button>
-    </div>
-    <div class="cue" id="cue">
-      <div class="cue-top"><span class="cue-n" id="cueN"></span><span class="cue-where" id="cueWhere"></span><span class="cue-dots" id="cueDots"></span></div>
+    <div class="cue open" id="cue">
+      <div class="cue-steps" id="cueSteps"></div>
+      <div class="cue-top" style="display:none"><span class="cue-n" id="cueN"></span><span class="cue-where" id="cueWhere"></span></div>
       <ul id="cueList"></ul>
       <div class="cue-key" id="cueKey"></div>
       <div class="cue-nav"><button id="cuePrev">← Back</button><button id="cueNext">Next →</button></div>
@@ -435,37 +434,24 @@ document.getElementById('cc').onchange=rl;rl();
    el('text',{x:x+27.5,y:y-6,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#13294B'},svg,Math.round(p)+'%');hover(b,`${r[0]} · ${g}: ${n}/128`);});});
  m.forEach((r,k)=>{el('rect',{x:L+10+k*160,y:B+34,width:12,height:12,rx:3,fill:r[3]},svg);el('text',{x:L+28+k*160,y:B+44,'font-size':12,fill:'#5B6B7F',class:'sm'},svg,r[0]);});})();
 
-/* speaker cues for World Model */
+/* World Model walkthrough */
 const CUES=[
- {box:null,chart:false,
-  zh:{w:'指：World Model Design 標題',li:['無人機之間<b>不能通訊</b>','問題：隊友<b>現在在哪</b>？<b>等一下去哪</b>？','做法：每台自己維護一個<b>世界模型</b>'],k:'用自己看到的東西，去推估看不到的隊友。'},
-  en:{w:'Point to: World Model Design',li:['Drones <b>cannot talk</b> to each other','Question: where is each teammate <b>now</b>, and where <b>next</b>?','Idea: every drone keeps its own <b>world model</b>'],k:'Estimate teammates from what the drone can sense by itself.'}},
- {box:[0,13,17.8,74],chart:false,
-  zh:{w:'指：(a) 左邊三個輸入',li:['自己過去 <b>2 秒</b>的狀態','<b>匿名軌跡</b>：160°、4 m，看得到物體、不知道是誰','<b>站點看板</b>：哪些站完成、哪些還沒'],k:'三種輸入全部是這台無人機自己拿得到的。'},
-  en:{w:'Point to: the three inputs in (a)',li:['Own state over the last <b>2 s</b>','<b>Anonymous tracks</b>: 160°, 4 m, no IDs','<b>Station board</b>: done vs. pending'],k:'All three inputs are available on board.'}},
- {box:[19,13,28.5,84],chart:false,
-  zh:{w:'指：Encoder → Decoder',li:['Encoder：<b>self-attention</b> 把輸入混在一起','每個隊友一個 <b>query</b>，來自起飛前的初始任務','Decoder 用 <b>cross-attention</b> 讀記憶'],k:'每個隊友各問一次：「根據我看到的，你在哪？」'},
-  en:{w:'Point to: Encoder → Decoder',li:['Encoder mixes the inputs with <b>self-attention</b>','One <b>query per teammate</b>, from its initial task','Decoder reads the memory via <b>cross-attention</b>'],k:'Each teammate query asks: given what I sense, where are you?'}},
- {box:[48,13,15,75],chart:false,
-  zh:{w:'指：右邊三個輸出',li:['<b>Identity</b>：看到的軌跡是誰','<b>Trajectory</b>：未來 2 秒位置，含不確定度','<b>Intent</b>：下一個要去的站'],k:'隊友真實位置只當訓練標籤和評分，不會餵進模型。'},
-  en:{w:'Point to: the three outputs',li:['<b>Identity</b>: which track is who','<b>Trajectory</b>: next 2 s, mean ± uncertainty','<b>Intent</b>: next station'],k:'True positions are only training labels and scores, never input.'}},
- {box:[68.5,16,10.8,62],chart:true,
-  zh:{w:'指：(b) 黃色區與 −72%',li:['看得到或剛消失 <b>&lt; 2 秒</b>：誤差 <b>−72%</b>（2.73 → 0.77 m）','超過 2 秒兩者差不多 → 改用<b>公開計畫</b>','這樣切換：任務成功 <b>30/60 → 40/60</b>'],k:'結論：剛看到隊友時，Transformer 預測得準很多。'},
-  en:{w:'Point to: the gold zone and −72%',li:['In view or seen <b>&lt; 2 s</b> ago: error <b>−72%</b> (2.73 → 0.77 m)','After 2 s they are similar → switch to the <b>public plan</b>','With this switch: success <b>30/60 → 40/60</b>'],k:'Key result: right after seeing a teammate, the Transformer is far more accurate.'}}];
-let cueI=0,cueL='zh';
-const cue=document.getElementById('cue'),cueBtn=document.getElementById('cueBtn'),cueLang=document.getElementById('cueLang'),hl=document.getElementById('wmHl'),wmC=document.getElementById('wmChart');
-const dots=document.getElementById('cueDots');CUES.forEach((_,i)=>{const d=document.createElement('i');d.onclick=()=>showCue(i);dots.appendChild(d);});
-function showCue(i){cueI=Math.max(0,Math.min(CUES.length-1,i));const c=CUES[cueI],t=c[cueL];
- document.getElementById('cueN').textContent=(cueI+1)+' / '+CUES.length;document.getElementById('cueWhere').textContent=t.w;
- document.getElementById('cueList').innerHTML=t.li.map(x=>'<li>'+x+'</li>').join('');document.getElementById('cueKey').textContent=t.k;
- [...dots.children].forEach((d,j)=>d.classList.toggle('on',j===cueI));
+ {t:'The problem',box:null,chart:false,li:['Drones <b>cannot communicate</b>','Each must still know where teammates are <b>now</b> and where they go <b>next</b>','So every drone keeps its own <b>world model</b> of its teammates'],k:'Teammates are estimated only from what the drone can sense by itself.'},
+ {t:'Inputs',box:[0,13,17.8,74],chart:false,li:['Own state over the last <b>2 s</b>','<b>Anonymous tracks</b>: 160°, 4 m, no IDs — it sees an object, not which teammate','<b>Station board</b>: which stations are done or pending'],k:'All three inputs are available on board.'},
+ {t:'Encoder → Decoder',box:[19,13,28.5,84],chart:false,li:['The encoder mixes all inputs with <b>self-attention</b>','Each teammate has one <b>query</b>, built from its initial task in the shared plan','The decoder reads the encoder memory through <b>cross-attention</b>'],k:'Each teammate query asks: given what I sense, where are you?'},
+ {t:'Outputs',box:[48,13,15,75],chart:false,li:['<b>Identity pointer</b>: which track is which teammate','<b>Trajectory head</b>: position over the next 2 s, mean ± uncertainty','<b>Intent head</b>: the teammate\'s next station'],k:'True teammate positions are used only as training labels and for scoring, never as input.'},
+ {t:'Result: −72%',box:[68.5,16,10.8,62],chart:true,li:['Teammate in view or seen <b>&lt; 2 s</b> ago: error drops <b>72%</b> (2.73 → 0.77 m)','After 2 s both are similar, so we switch to the <b>public plan</b> estimate','With this switch, task success rises from <b>30/60 to 40/60</b>'],k:'Right after a teammate is seen, the Transformer predicts it far more accurately than the plan alone.'}];
+let cueI=0;
+const hl=document.getElementById('wmHl'),wmC=document.getElementById('wmChart'),steps=document.getElementById('cueSteps');
+CUES.forEach((c,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+c.t;b.onclick=()=>showCue(i);steps.appendChild(b);});
+function showCue(i){cueI=Math.max(0,Math.min(CUES.length-1,i));const c=CUES[cueI];
+ document.getElementById('cueN').textContent=(cueI+1)+' / '+CUES.length;document.getElementById('cueWhere').textContent=c.t;
+ document.getElementById('cueList').innerHTML=c.li.map(x=>'<li>'+x+'</li>').join('');document.getElementById('cueKey').textContent=c.k;
+ [...steps.children].forEach((d,j)=>d.classList.toggle('on',j===cueI));
  if(c.box){const[x,y,w,h]=c.box;Object.assign(hl.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'});hl.classList.add('on');}else hl.classList.remove('on');
- wmC.classList.toggle('chart-hl',c.chart);
- document.getElementById('cuePrev').textContent=cueL==='zh'?'← 上一步':'← Back';document.getElementById('cueNext').textContent=cueL==='zh'?'下一步 →':'Next →';}
-cueBtn.onclick=()=>{const on=!cue.classList.contains('open');cue.classList.toggle('open',on);cueBtn.classList.toggle('on',on);cueLang.style.display=on?'':'none';cueBtn.textContent=on?'Hide cues':'Speaker cues';if(on)showCue(cueI);else{hl.classList.remove('on');wmC.classList.remove('chart-hl');}};
-cueLang.onclick=()=>{cueL=cueL==='zh'?'en':'zh';cueLang.textContent=cueL==='zh'?'English':'中文';showCue(cueI);};
-cueLang.textContent='English';
+ wmC.classList.toggle('chart-hl',c.chart);}
 document.getElementById('cuePrev').onclick=()=>showCue(cueI-1);document.getElementById('cueNext').onclick=()=>showCue(cueI+1);
+showCue(0);
 /* phones: start on the static figure */
 if(window.matchMedia('(max-width:640px)').matches){const f=document.querySelector('[data-tab="fig"]');setTimeout(()=>f&&f.click(),0);}
 /* tabs */
