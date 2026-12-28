@@ -102,6 +102,17 @@ table.rt{width:100%;border-collapse:collapse;font:13px/1.2 var(--mono)}
 #tip b{color:#fff} #tip b.ok{color:#8FD3FF} #tip b.no{color:#FFC2A8} #tip u{text-decoration-color:#FFC2A8}
 .tdot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:0;border:1.5px solid #fff}
 .cv canvas{cursor:crosshair}
+.tour{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;margin-top:12px;padding:10px 14px;background:var(--navy);color:#fff;border-radius:6px;box-shadow:0 4px 14px rgba(11,37,69,.18)}
+.tour.off{display:none}
+.tour .stp{font:700 12px/1 var(--mono);color:var(--sky);white-space:nowrap;min-width:54px}
+.tour .cap{font:500 clamp(15px,1.25vw,20px)/1.35 var(--sans);flex:1;min-width:0;letter-spacing:.005em;min-height:2.7em;display:flex;align-items:center}
+.tour .cap b{color:#8FD3FF;font-weight:700}
+.tour button{font:600 13px/1 var(--sans);background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:4px;padding:8px 12px;cursor:pointer;white-space:nowrap}
+.tour button:hover{background:rgba(255,255,255,.2)}
+.tour .hint{font:11px/1.3 var(--mono);color:#9FB3C8;white-space:nowrap}
+.dots{display:flex;gap:4px}.dots i{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.25)}.dots i.on{background:#8FD3FF}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(31,111,180,.55)}100%{box-shadow:0 0 0 14px rgba(31,111,180,0)}}
+.pulse{animation:pulse 1.1s ease-out 3;outline:2px solid var(--blue);outline-offset:2px}
 footer{color:var(--mute);font-size:12px;padding:14px 0 22px;line-height:1.5}
 kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:1px 5px;background:#fff}
 </style>
@@ -123,10 +134,13 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;b
 
 <div class="wrap">
 <section>
-  <div class="sec-h"><h2>Interactive replay</h2><span class="note">Pick a case. <b>Hover any mark for an explanation.</b> <kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> step 0.25 s · <kbd>1</kbd>–<kbd>6</kbd> cases · <kbd>K</kbd> key moment · click the chart to seek</span></div>
+  <div class="sec-h"><h2>Interactive replay</h2><span class="note">Press <b>Next</b> (PgDn) for a guided walk-through, or pick a case. <b>Hover any mark for an explanation.</b> <kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> step 0.25 s · <kbd>1</kbd>–<kbd>6</kbd> cases · <kbd>K</kbd> key moment · click the chart to seek</span></div>
   <div class="cases" id="cases"></div>
   <div class="howto" id="howto"><div class="hl">How to read<br>(hover for more)</div><div data-tip="SEEN now|The teammate is inside the observer's 160°, 4 m sensor cone at this moment. The corner box is the detection; it moves with the teammate because the sensor re-detects it every frame. The sensor only reports an anonymous track (position + velocity), not which UAV it is."><svg width="44" height="30" viewBox="0 0 44 30"><g transform="translate(22,15)"><line x1="-6" y1="-6" x2="6" y2="6" stroke="#1B2430" stroke-width="1.6" /><line x1="-6" y1="6" x2="6" y2="-6" stroke="#1B2430" stroke-width="1.6" /><circle cx="6" cy="6" r="3.6" fill="#D55E0050" stroke="#D55E00"/><circle cx="-6" cy="6" r="3.6" fill="#D55E0050" stroke="#D55E00"/><circle cx="6" cy="-6" r="3.6" fill="#D55E0050" stroke="#D55E00"/><circle cx="-6" cy="-6" r="3.6" fill="#D55E0050" stroke="#D55E00"/><circle r="3.4" fill="#D55E00"/></g><path d="M8 6 V2 H13 M31 2 H36 V6 M36 24 V28 H31 M13 28 H8 V24" fill="none" stroke="#D55E00" stroke-width="2.2"/></svg><div><div class="k">SEEN now</div><div class="d">inside the sensor cone; the box follows it while it is tracked</div></div></div><div data-tip="Not seen|The teammate is outside the sensor cone, so the observer does NOT know where it is. Its real position is drawn faded only so you can judge the prediction (checkbox: show true positions of unseen teammates)."><svg width="44" height="30" viewBox="0 0 44 30"><g transform="translate(22,15)" opacity=".5"><line x1="-6" y1="-6" x2="6" y2="6" stroke="#D55E00" stroke-width="1.6" stroke-dasharray="3 2"/><line x1="-6" y1="6" x2="6" y2="-6" stroke="#D55E00" stroke-width="1.6" stroke-dasharray="3 2"/><circle cx="6" cy="6" r="3.6" fill="#fff" stroke="#D55E00"/><circle cx="-6" cy="6" r="3.6" fill="#fff" stroke="#D55E00"/><circle cx="6" cy="-6" r="3.6" fill="#fff" stroke="#D55E00"/><circle cx="-6" cy="-6" r="3.6" fill="#fff" stroke="#D55E00"/><circle r="3.4" fill="#fff" stroke="#D55E00"/></g></svg><div><div class="k">Not seen</div><div class="d">faded: true position, shown only to the audience</div></div></div><div data-tip="True path (next 2 s)|Thick light line: where the teammate really goes in the next 2 seconds. This is the answer key used to score the prediction; the UAV never gets it."><svg width="44" height="30" viewBox="0 0 44 30"><line x1="4" y1="15" x2="40" y2="15" stroke="#D55E00" stroke-opacity=".42" stroke-width="7" stroke-linecap="round"/></svg><div><div class="k">True path (next 2 s)</div><div class="d">the answer key; never given to the UAV</div></div></div><div data-tip="Predicted path (next 2 s)|Dashed line: the Transformer's guess, computed only from the observer's own sensor history, the public station board and the public plan. Hollow circle = 0.25 s ahead, arrow = 2 s ahead. The closer it is to the thick line, the better."><svg width="44" height="30" viewBox="0 0 44 30"><line x1="10" y1="15" x2="34" y2="15" stroke="#D55E00" stroke-width="2.6" stroke-dasharray="7 4"/><circle cx="8" cy="15" r="5" fill="#fff" stroke="#D55E00" stroke-width="2.2"/><path d="M40 15 L32 11 L32 19Z" fill="#D55E00"/></svg><div><div class="k">Predicted path (next 2 s)</div><div class="d">the Transformer's guess, from the observer's own sensing</div></div></div><div data-tip="Plan-only guess|Dotted grey line: where the public schedule says the teammate should be, with no sensing. If the Transformer is not closer than this, it adds nothing."><svg width="44" height="30" viewBox="0 0 44 30"><line x1="4" y1="15" x2="40" y2="15" stroke="#5B6B7F" stroke-width="1.8" stroke-dasharray="1.5 3.5"/></svg><div><div class="k">Plan-only guess</div><div class="d">public schedule only; the baseline</div></div></div></div>
 
+  <div class="tour" id="tour"><span class="stp" id="tStep"></span><span class="cap" id="tCap"></span>
+    <span class="dots" id="tDots"></span><button id="tPrev">◀ Back</button><button id="tNext">Next ▶</button>
+    <span class="hint">PgDn next · PgUp back<br>P hide</span></div>
   <div class="stage">
     <div class="panel"><div class="ph"><div class="t"><i>(a)</i>Top-down · spectator</div><div class="s" id="sA">ground truth for reference</div></div><div class="cv"><canvas id="cTop"></canvas></div></div>
     <div class="panel"><div class="ph"><div class="t"><i>(b)</i>Observer's view · heading up</div><div class="s" id="sB"></div></div><div class="cv"><canvas id="cEgo"></canvas></div></div>
@@ -164,7 +178,7 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;b
   </div>
 </section>
 
-<section>
+<section id="results">
   <div class="sec-h"><h2>Aggregate results</h2><span class="note">20 held-out episodes × 4 observers × 3 teammates, every 0.25 s</span></div>
   <div class="res">
     <div class="card"><h4>Trajectory prediction: 2 s error by time since last seen</h4><p class="cap">Bars: mean error (m). Share of time in each bin below the label.</p><svg id="figPred" viewBox="0 0 760 300"></svg></div>
@@ -205,7 +219,7 @@ const NAVY="#0B2545", BLUE="#1F6FB4", MUTE="#5B6B7F", GRID="#E3E9F0", GRID2="#CB
 const FOV = DATA.fov_deg/2*Math.PI/180, RNG = DATA.range_m, H = DATA.horizon;
 const EP = {}; DATA.episodes.forEach(e=>EP[e.seed]=e);
 
-const S = {focus:null, mouse:null, ci:0, ep:null, obs:0, t:0, playing:false, speed:1, plan:true, trail:true, ghost:true, series:null};
+const S = {tourFocus:null, beat:-1, focus:null, mouse:null, ci:0, ep:null, obs:0, t:0, playing:false, speed:1, plan:true, trail:true, ghost:true, series:null};
 
 // ---------- utils
 const $ = id=>document.getElementById(id);
@@ -288,7 +302,8 @@ const TIP_ST=(e,k,dn)=>({t:`Station ${e.station_ids[k]}`,b:dn?`Already serviced.
 const TIP_BASE=u=>({t:`<span class="tdot" style="background:${COL[u]}"></span>Home base of U${u}`,b:`Where U${u} starts. A late UAV waits here.`});
 const TIP_TRAIL=u=>({t:`<span class="tdot" style="background:${COL[u]}"></span>U${u}, last 6 s`,b:`Where U${u} has been (true, spectator view).`});
 const TIP_OUT=()=>({t:`Outside the sensor cone`,b:`U${S.obs} cannot see anything in the shaded side areas.`});
-const dim=(g,m)=>{g.globalAlpha=(S.focus==null||S.focus===m.u)?1:.15;};
+const FOC=()=>S.focus??S.tourFocus;
+const dim=(g,m)=>{const f=FOC();g.globalAlpha=(f==null||f===m.u)?1:.15;};
 
 // ---------- common drawing
 function dashed(g,pts,col,w,dash){g.save();g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.lineCap="round";g.lineJoin="round";g.beginPath();pts.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke();g.restore();}
@@ -340,7 +355,7 @@ function drawTop(sn){
   g.beginPath();g.moveTo(...me);g.arc(me[0],me[1],RNG*sc,a0-FOV,a0+FOV);g.closePath();g.fillStyle=hexA(COL[o],.10);g.fill();g.strokeStyle=hexA(COL[o],.55);g.lineWidth=1;g.stroke();g.restore();
   const wedge=[me];for(let k=0;k<=20;k++){const a=a0-FOV+2*FOV*k/20;wedge.push([me[0]+Math.cos(a)*RNG*sc,me[1]+Math.sin(a)*RNG*sc]);}hit({k:"poly",pts:wedge,tip:TIP_FOV});
   if(S.trail){const [i]=fr(e,S.t);for(let u=0;u<4;u++){const pts=[];for(let k=Math.max(0,i-24);k<=i;k++)pts.push(P(e.truth[k][u]));pts.push(P(sn.all[u].p));
-    g.save();if(u!==o&&S.focus!=null&&S.focus!==u)g.globalAlpha=.15;dashed(g,pts,hexA(COL[u],.35),2);g.restore();hit({k:"line",segs:[pts],tol:3,pri:-1,tip:()=>TIP_TRAIL(u)});}}
+    g.save();if(u!==o&&FOC()!=null&&FOC()!==u)g.globalAlpha=.15;dashed(g,pts,hexA(COL[u],.35),2);g.restore();hit({k:"line",segs:[pts],tol:3,pri:-1,tip:()=>TIP_TRAIL(u)});}}
   sn.mates.forEach(m=>mateLayers(g,m,P,{truth:true,gap:true}));
   quad(g,me,-sn.myaw,9.5,COL[o],1,false);hit({k:"pt",p:me,r:11,pri:3,tip:TIP_OBS});
   sn.mates.forEach(m=>{const q=P(m.now);g.save();dim(g,m);
@@ -564,6 +579,33 @@ function bindHover(){
   document.querySelectorAll("[data-tip]").forEach(el=>{el.addEventListener("mousemove",ev=>{const [t,b]=el.dataset.tip.split("|");showTip(ev.clientX,ev.clientY,t,b);});el.addEventListener("mouseleave",hideTip);});
 }
 
+
+// ---------- presenter tour: one sentence per step
+const TOUR=[
+ {c:0,t:47.0,f:null,hl:[],txt:"Can a UAV predict teammates it <b>cannot see</b>?"},
+ {c:0,t:47.0,f:null,hl:["a"],txt:"<b>(a)</b> True positions of everyone, for the audience only."},
+ {c:0,t:47.0,f:null,hl:["a"],txt:"<b>Blue wedge</b> = U0's sensor (160°, 4 m). <b>Squares</b> = task stations."},
+ {c:0,t:47.0,f:null,hl:["b"],txt:"<b>(b)</b> What U0 itself knows."},
+ {c:0,t:47.0,f:1,hl:["howto","b"],txt:"<b>Dashed</b> = predicted · <b>thick line</b> = true · <b>dotted</b> = schedule only."},
+ {c:0,t:47.0,f:null,hl:["c"],txt:"<b>(c)</b> U0's first-person view. Grey sides are out of sight."},
+ {c:0,t:52.3,f:1,hl:["stage"],txt:"U1 comes into view: prediction error <b>0.3 m</b> (schedule only: 10 m)."},
+ {c:0,t:52.3,f:null,hl:["table"],txt:"<b>Table</b>: live error for each teammate."},
+ {c:0,t:52.3,f:null,hl:["chart"],txt:"<b>Chart</b>: error over time. <b>Navy</b> = Transformer, <b>grey</b> = schedule only."},
+ {c:0,t:52.3,f:null,hl:["chart"],txt:"<b>Coloured bars</b> = teammate in view. Then the error drops <b>near zero</b>."},
+ {c:0,t:52.3,f:null,hl:["ctrl"],txt:"<b>Controls</b>: play, speed, switch observer."},
+ {c:-1,hl:["results"],txt:"<b>Precise when it sees, unreliable when it can't.</b> So use it only right after a sighting."},
+];
+const HL={a:()=>$("cTop").closest(".panel"),b:()=>$("cEgo").closest(".panel"),c:()=>$("cCam").closest(".panel"),stage:()=>document.querySelector(".stage"),
+  table:()=>$("rows").closest(".panel"),chart:()=>$("cChart"),ctrl:()=>document.querySelector(".ctrl"),howto:()=>$("howto"),results:()=>document.querySelector("#results .res")};
+function pulse(el){if(!el)return;el.classList.remove("pulse");void el.offsetWidth;el.classList.add("pulse");setTimeout(()=>el.classList.remove("pulse"),3400);}
+function goBeat(k){k=Math.max(0,Math.min(TOUR.length-1,k));S.beat=k;const b=TOUR[k];setPlay(false);
+  if(b.c>=0){if(S.ci!==b.c||S.obs!==CASES[b.c].obs)loadCase(b.c,b.t);S.t=b.t;S.tourFocus=b.f;
+    const st=document.querySelector(".stage").getBoundingClientRect(),bar=$("tour").offsetHeight+16;if(st.top<bar-4||st.bottom>innerHeight+4)window.scrollBy({top:st.top-bar,behavior:"smooth"});frame();}
+  else{S.tourFocus=null;frame();$("results").scrollIntoView({behavior:"smooth",block:"start"});}
+  $("tStep").textContent=`${k+1} / ${TOUR.length}`;$("tCap").innerHTML=`<span>${b.txt}</span>`;
+  $("tDots").innerHTML=TOUR.map((_,q)=>`<i class="${q===k?"on":""}"></i>`).join("");
+  document.querySelectorAll(".pulse").forEach(e=>e.classList.remove("pulse"));(b.hl||[]).forEach(h=>pulse(HL[h]()));}
+
 // ---------- UI
 function loadCase(ci,keepT){
   const c=CASES[ci];S.ci=ci;S.ep=EP[c.seed];S.obs=c.obs;S.t=keepT??c.start;S.series=series();
@@ -575,7 +617,7 @@ function obsButtons(){$("obs").innerHTML=[0,1,2,3].map(u=>`<button data-u="${u}"
 function buildCases(){
   $("cases").innerHTML=CASES.map((c,k)=>{const e=EP[c.seed];return `<button class="case"><span class="num">CASE ${k+1}</span><span class="tag ${c.good?"good":"bad"}">${c.good?"works":"fails"}</span>
     <div class="ttl">${c.title}</div><div class="meta">seed ${c.seed} · observer U${c.obs}<br>late U${e.late} +${e.delay.toFixed(0)} s · ${e.outcome}</div></button>`;}).join("");
-  document.querySelectorAll(".case").forEach((b,k)=>b.onclick=()=>loadCase(k));
+  document.querySelectorAll(".case").forEach((b,k)=>b.onclick=()=>{S.tourFocus=null;loadCase(k);});
 }
 function setPlay(p){S.playing=p;$("play").textContent=p?"❚❚ Pause":"▶ Play";}
 let last=null;
@@ -592,9 +634,12 @@ function init(){
     else if(ev.key==="ArrowRight"){setPlay(false);S.t=Math.min(S.t+.25,S.ep.t[S.ep.t.length-1]);frame();}
     else if(ev.key==="ArrowLeft"){setPlay(false);S.t=Math.max(0,S.t-.25);frame();}
     else if(ev.key>="1"&&ev.key<="6"){loadCase(+ev.key-1);}
-    else if(ev.key==="k"||ev.key==="K"){$("key").click();}});
+    else if(ev.key==="k"||ev.key==="K"){$("key").click();}
+    else if(ev.key==="PageDown"||ev.key==="n"||ev.key==="N"){ev.preventDefault();goBeat(S.beat+1);}
+    else if(ev.key==="PageUp"||ev.key==="b"||ev.key==="B"){ev.preventDefault();goBeat(S.beat-1);}
+    else if(ev.key==="p"||ev.key==="P"){$("tour").classList.toggle("off");}});
   window.addEventListener("resize",frame);
-  bindHover();loadCase(0);requestAnimationFrame(tick);
+  bindHover();loadCase(0);$("tNext").onclick=()=>goBeat(S.beat+1);$("tPrev").onclick=()=>goBeat(S.beat-1);goBeat(0);requestAnimationFrame(tick);
 }
 init();
 </script>
