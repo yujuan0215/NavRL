@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RL Navigation and World-Model Coordination · Group 12</title>
+<style>
+:root{
+  --navy:#13294B; --blue:#1F5596; --gold:#D4A537; --pale:#EAF1FA; --paper:#F5F7FA;
+  --ink:#1B2430; --mute:#5B6B7F; --line:#D5DEE8; --ok:#1F7A4D; --bad:#B4452F;
+  --u0:#0072B2; --u1:#D55E00; --u2:#009E73; --u3:#CC79A7;
+  --sans:-apple-system,BlinkMacSystemFont,"Helvetica Neue","Segoe UI",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+img{max-width:100%;display:block}
+.wrap{max-width:1280px;margin:0 auto;padding:0 28px}
+
+/* header */
+.mast{background:var(--navy);color:#fff;border-bottom:5px solid var(--gold)}
+.mast .wrap{display:flex;align-items:center;gap:28px;padding-top:28px;padding-bottom:26px}
+.logo{width:108px;height:108px;border-radius:50%;background:#fff;padding:5px;flex:none}
+.mast h1{margin:0;font-size:34px;line-height:1.2;font-weight:700;letter-spacing:.2px}
+.mast .authors{margin-top:10px;color:#BFD4EE;font-weight:600;font-size:16px}
+.mast .aff{color:#8FA6C4;font-size:15px}
+
+/* nav */
+nav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.96);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:4px;height:56px;overflow-x:auto}
+nav .btn{margin-right:8px}
+nav a{color:var(--mute);text-decoration:none;font-size:14px;font-weight:600;padding:7px 12px;border-radius:8px;white-space:nowrap}
+nav a:hover{background:var(--pale);color:var(--blue)}
+nav a.active{background:var(--blue);color:#fff}
+nav .sp{flex:1}
+.btn{font:600 14px var(--sans);border:1px solid var(--blue);color:var(--blue);background:#fff;border-radius:8px;padding:7px 14px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--pale)}
+.btn.on{background:var(--blue);color:#fff}
+
+/* sections */
+section{margin:34px 0}
+.sec-h{background:var(--blue);color:#fff;font-size:24px;font-weight:700;text-align:center;padding:8px 0;border-radius:6px;margin:0 0 18px}
+.sub-h{color:var(--blue);font-size:21px;font-weight:700;margin:0 0 10px;padding-bottom:6px;border-bottom:2px solid var(--pale)}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:22px 24px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px}
+.grid-mf{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:22px}
+.abstract{font-size:18px;line-height:1.65;background:var(--pale);border:none}
+.rq{margin:10px 0 0;padding-left:0;list-style:none}
+.rq li{margin:8px 0;padding:10px 14px;background:var(--paper);border-left:4px solid var(--blue);border-radius:0}
+.rq b{color:var(--blue)}
+.pf{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr);gap:22px;align-items:start}
+.cons{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.cons div{border-left:4px solid var(--navy);padding:4px 10px;border-radius:0}
+.cons b{display:block;font-size:15px}
+.cons span{color:var(--mute);font-size:14px}
+.zoom{cursor:zoom-in;border-radius:6px;transition:box-shadow .15s}
+.zoom:hover{box-shadow:0 0 0 3px var(--pale)}
+.hint{color:var(--mute);font-size:13px;margin-top:6px}
+ul.notes{margin:12px 0 0;padding-left:20px}
+ul.notes li{margin:6px 0}
+
+/* architecture chips */
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.chip{font:600 14px var(--sans);border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;cursor:pointer;color:var(--ink)}
+.chip.coord{border-color:#E8C877;background:#FFF8E8}
+.chip.nav{border-color:#C3CFDD;background:#F1F4F8}
+.chip.sel{background:var(--blue);border-color:var(--blue);color:#fff}
+.chip-info{margin-top:12px;min-height:56px;padding:12px 16px;border-radius:8px;background:var(--paper);font-size:16px}
+.chip-info b{color:var(--blue)}
+
+/* scenarios */
+.scen{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+.scen button{font:600 14px var(--sans);text-align:left;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 12px;cursor:pointer;color:var(--ink)}
+.scen button small{display:block;color:var(--mute);font-weight:400}
+.scen button.sel{border:2px solid var(--blue);background:var(--pale)}
+.scen-info{margin-top:12px;padding:12px 16px;background:var(--paper);border-radius:8px}
+
+/* charts */
+.chart{width:100%;height:auto;overflow:visible}
+.chart text{font-family:var(--sans)}
+.tip{position:fixed;pointer-events:none;background:var(--navy);color:#fff;font-size:13px;padding:6px 10px;border-radius:6px;opacity:0;transition:opacity .1s;z-index:50;white-space:nowrap}
+.toggle{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mute);cursor:pointer;margin-top:8px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:6px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+
+/* pipeline */
+.pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.pipe div{border:1.5px solid var(--navy);border-radius:8px;padding:8px 10px;font-size:13.5px;line-height:1.35;background:#fff}
+.pipe div b{display:block;font-size:14px}
+.pipe .train{border-color:#7E57C2;background:#F4F0FB}
+
+/* tables */
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{background:var(--blue);color:#fff;text-align:left;padding:8px 10px;font-weight:700}
+td{padding:8px 10px;border-bottom:1px solid var(--line)}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+
+/* replay */
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.replay{width:100%;height:860px;border:1px solid var(--line);border-radius:10px;background:#fff}
+
+/* takeaways */
+.take{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.take div{background:#fff;border:1px solid var(--line);border-top:5px solid var(--blue);border-radius:10px;padding:18px 20px}
+.take b{display:block;color:var(--blue);font-size:18px;margin-bottom:6px}
+.take .big{font-size:34px;font-weight:800;color:var(--navy);line-height:1.1;margin-bottom:6px}
+
+/* presenter */
+body.present section{opacity:.28;transition:opacity .25s}
+body.present section.cur{opacity:1}
+.pbar{position:fixed;left:0;bottom:0;height:4px;background:var(--gold);width:0;z-index:30;transition:width .25s}
+.pkeys{position:fixed;right:16px;bottom:14px;background:var(--navy);color:#fff;font-size:13px;padding:6px 10px;border-radius:6px;z-index:30;display:none}
+body.present .pkeys{display:block}
+
+/* lightbox */
+.lb{position:fixed;inset:0;background:rgba(10,20,35,.88);display:none;align-items:center;justify-content:center;z-index:60;cursor:zoom-out;padding:24px}
+.lb.open{display:flex}
+.lb img{max-width:96vw;max-height:92vh;background:#fff;border-radius:8px;padding:10px}
+footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
+@media (max-width:900px){.grid2,.grid-mf,.pf,.take{grid-template-columns:1fr}.scen,.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}.mast h1{font-size:24px}}
+</style>
+</head>
+<body>
+
+<header class="mast"><div class="wrap">
+  <img class="logo" src="assets/ntu_logo.png" alt="National Taiwan University logo">
+  <div>
+    <h1>RL-Based Learning Navigation and World-Model Coordination for Communication-Free Multi-UAV Systems</h1>
+    <div class="authors">CSIE-R14 YingJung Tsou, TzuNi Yang, IM-B13 TsaiYing Lin, Xinti Wu, Yujyuan Lin • Group 12</div>
+    <div class="aff">National Taiwan University / Robot Perception and Learning 2026</div>
+  </div>
+</div></header>
+
+<nav><div class="wrap" id="navlinks">
+  <button class="btn" id="presentBtn" title="Press P to toggle. Arrow keys or space step through sections">Presenter mode</button>
+  <a href="#abstract">Abstract</a><a href="#motivation">Motivation</a><a href="#problem">Problem</a><a href="#arch">Architecture</a>
+  <a href="#bench">Benchmark</a><a href="#rl">Navigation RL</a><a href="#wm">World Model</a><a href="#traj">Trajectory</a><a href="#final">Final Evaluation</a><a href="#take">Takeaways</a>
+</div></nav>
+
+<main class="wrap">
+
+<section id="abstract">
+  <div class="card abstract">
+    Autonomous UAV navigation in dynamic environments requires effective decisions under limited and uncertain observations. We establish a shared Isaac Sim benchmark that standardizes vehicle dynamics, LiDAR sensing, dynamic traffic, and mission evaluation. We investigate reinforcement learning for local collision avoidance and the emergence of active perception through recurrent policies. In 3D tests, one RL policy succeeds in 82–89% of open-space runs but 19–52% in the warehouse; learned prediction did not raise mission success.
+  </div>
+</section>
+
+<div class="grid-mf">
+<section id="motivation">
+  <h2 class="sec-h">Motivation</h2>
+  <div class="card">
+    <img class="zoom" src="assets/motivation.png" alt="UAV sensor view blocked by a blind corner hiding an obstacle">
+    <p style="margin:14px 0 0">UAVs may have to peek around blind corners to gain additional information about approaching obstacles.</p>
+    <ul class="rq">
+      <li><b>RQ1</b>: Does RL bring out active perception in UAVs?</li>
+      <li><b>RQ2</b>: Can learned predictions help UAVs decide what is necessary for safe navigation under occlusion?</li>
+    </ul>
+  </div>
+</section>
+
+<section id="problem">
+  <h2 class="sec-h">Problem Formulation</h2>
+  <div class="card pf">
+    <img class="zoom" src="assets/problem.png" alt="Mission start versus 6 of 12 stations completed">
+    <div>
+      <div class="sub-h" style="font-size:18px">Goal</div>
+      <div>Coordinate four UAVs to service all 12 stations and return safely to their bases within the time limit.</div>
+      <div class="sub-h" style="font-size:18px;margin-top:14px">Constraints</div>
+      <div class="cons">
+        <div><b>No communication</b><span>no messages between UAVs</span></div>
+        <div><b>Partial observation</b><span>160° vision, 4 m range, no IDs</span></div>
+        <div><b>Hidden disturbances</b><span>private start delays, faults</span></div>
+        <div><b>Shared prior only</b><span>public plan + station board</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+</div>
+
+<section id="arch">
+  <h2 class="sec-h">System Architecture</h2>
+  <div class="card">
+    <img class="zoom" src="assets/architecture.png" alt="System architecture: coordination layer with world model, navigation layer with RL policy">
+    <div class="chips" id="chips"></div>
+    <div class="chip-info" id="chipInfo">Click a module to see what it does.</div>
+  </div>
+</section>
+
+<h2 class="sec-h">Experiments</h2>
+
+<section id="bench">
+  <div class="card">
+    <h3 class="sub-h">Evaluation Benchmark</h3>
+    <p style="margin:0 0 10px">We evaluate our navigation policy and world model on the unified benchmark we designed. Four scenarios range from one UAV with moving traffic (S0, S1) to four UAVs serving 12 stations (S2, S3).</p>
+    <img class="zoom" src="assets/benchmark.png" alt="Four benchmark scenarios S0 to S3">
+    <div class="scen" id="scen"></div>
+    <div class="scen-info" id="scenInfo"></div>
+  </div>
+</section>
+
+<div class="grid2">
+<section id="rl">
+  <div class="card">
+    <h3 class="sub-h">Navigation Reinforcement Learning</h3>
+    <ul class="notes" style="margin-top:0">
+      <li><b>Goal:</b> test how far one RL policy can fly safely on its own sensing.</li>
+      <li><b>Setup:</b> the same weights fly 256 runs in every scene; S2 and S3 use random station routes, no coordination.</li>
+      <li><b>Limits:</b> 160° view, 4 m range, 1.2 m height, 1.3 m/s (S3: 1.0 m/s).</li>
+    </ul>
+    <div class="pipe">
+      <div><b>Isaac Sim</b>512 parallel environments</div>
+      <div><b>Observation (133-D)</b>own state, goal, depth, obstacles</div>
+      <div><b>Shared network</b>MLP 2 × 256, GRU 256 (memory)</div>
+      <div><b>Actor / Critic</b>velocity, yaw rate / state value</div>
+      <div class="train"><b>Reward</b>progress; +10 goal; −10 crash or timeout</div>
+      <div class="train"><b>Advantage (GAE)</b>64-step rollouts, γ 0.997, λ 0.95</div>
+      <div class="train"><b>PPO update</b>clip 0.2, lr 3e-4, 4 epochs</div>
+      <div class="train"><b>Action rate</b>10 Hz; purple = training only</div>
+    </div>
+    <svg class="chart" id="rlChart" viewBox="0 0 560 300" role="img" aria-label="RL success rate by scenario"></svg>
+    <label class="toggle"><input type="checkbox" id="cc"> Show S1 with a hand-written collision check (uses the shelf map; not used in any table)</label>
+    <ul class="notes">
+      <li><b>The warehouse is much harder:</b> success drops with one UAV and with four.</li>
+      <li><b>Almost every failure is a collision:</b> moving boxes with one UAV, other UAVs with four.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="wm">
+  <div class="card">
+    <h3 class="sub-h">World Model Design</h3>
+    <img class="zoom" src="assets/world_model.png" alt="Belief Transformer architecture and prediction error result">
+    <p class="hint">Click the figure to enlarge. Hover the chart below for exact values.</p>
+    <svg class="chart" id="wmChart" viewBox="0 0 560 300" role="img" aria-label="2 s prediction error versus time since teammate was last seen"></svg>
+    <div class="legend"><span><i style="background:var(--blue)"></i>Transformer</span><span><i style="background:#9AA5B4"></i>Plan-only prior</span><span><i style="background:#FFF1CC;border:1px solid #E8C877"></i>Zone where the Transformer is used</span></div>
+    <p style="margin:10px 0 0">While a teammate is in view or was seen &lt; 2 s ago, the 2 s prediction error drops from <b>2.73 m</b> to <b>0.77 m</b> (<b>−72%</b>). In that zone (8.3% of the time), rule-based navigation success rises from 30/60 to 40/60.</p>
+  </div>
+</section>
+</div>
+
+<section id="traj">
+  <div class="card">
+    <h3 class="sub-h">Trajectory Prediction</h3>
+    <div class="tabs">
+      <button class="btn on" data-tab="live">Interactive replay</button>
+      <button class="btn" data-tab="fig">Poster figure</button>
+    </div>
+    <div id="tab-live"><iframe class="replay" src="replay.html" title="Interactive trajectory replay" loading="lazy"></iframe></div>
+    <div id="tab-fig" style="display:none"><img class="zoom" src="assets/trajectory.png" alt="Trajectory prediction poster figure"></div>
+  </div>
+</section>
+
+<section id="final">
+  <div class="card">
+    <h3 class="sub-h">Final Evaluation</h3>
+    <ul class="notes" style="margin-top:0">
+      <li><b>Goal:</b> can four UAVs finish 12 stations when one takes off up to 60 s late?</li>
+      <li>All rows share one takeover rule and differ only in how they guess who is late.</li>
+    </ul>
+    <div class="grid2" style="margin-top:14px;align-items:center">
+      <table>
+        <tr><th>Method</th><th>How it decides to take a teammate's station</th><th class="n">S2 Open</th><th class="n">S3 Warehouse</th></tr>
+        <tr><td><b>Fixed schedule</b></td><td>assumes everyone is on time</td><td class="n">125/128 (98%)</td><td class="n">78/128 (61%)</td></tr>
+        <tr><td><b>Common public estimate</b></td><td>infers delay from the station board</td><td class="n">124/128 (97%)</td><td class="n">70/128 (55%)</td></tr>
+        <tr><td><b>Transformer when reliable + public</b></td><td>model if just seen, else public</td><td class="n">113/128 (88%)</td><td class="n">69/128 (54%)</td></tr>
+      </table>
+      <svg class="chart" id="finChart" viewBox="0 0 520 280" role="img" aria-label="Mission success by method and scenario"></svg>
+    </div>
+    <ul class="notes">
+      <li><b>Accurate ≠ useful:</b> the Transformer cuts prediction error by 72%, but a teammate is in view only ~7% of the time, so it rarely has new information.</li>
+      <li><b>Over-reacting hurts:</b> acting on every prediction change makes UAVs switch stations more often (4.9 vs. 2 per run), lowering S2 success to 88%.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="take">
+  <h2 class="sec-h">Takeaways</h2>
+  <div class="take">
+    <div><b>Navigation</b><div class="big">82–89%</div>RL learns collision avoidance, but active perception does not emerge reliably under occlusion.</div>
+    <div><b>Coordination</b><div class="big">98%</div>Without communication, four UAVs complete up to 98% of open-space missions, even with one UAV taking off up to 60 s late.</div>
+    <div><b>World Model</b><div class="big">−72%</div>The Belief Transformer cuts teammate prediction error by 72%; observation availability determines when this accuracy improves decisions.</div>
+  </div>
+</section>
+
+</main>
+<footer>Group 12 · Robot Perception and Learning 2026 · National Taiwan University</footer>
+
+<div class="lb" id="lb"><img id="lbImg" alt=""></div>
+<div class="tip" id="tip"></div>
+<div class="pbar" id="pbar"></div>
+<div class="pkeys">← → or space · Esc to exit</div>
+
+<script>
+const NS="http://www.w3.org/2000/svg";
+const tip=document.getElementById('tip');
+function el(tag,attrs,parent,text){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!==undefined)e.textContent=text;if(parent)parent.appendChild(e);return e;}
+function hover(e,html){e.addEventListener('mousemove',ev=>{tip.innerHTML=html;tip.style.opacity=1;tip.style.left=(ev.clientX+12)+'px';tip.style.top=(ev.clientY-34)+'px';});e.addEventListener('mouseleave',()=>tip.style.opacity=0);}
+
+/* lightbox */
+const lb=document.getElementById('lb'),lbImg=document.getElementById('lbImg');
+document.querySelectorAll('img.zoom').forEach(i=>i.addEventListener('click',()=>{lbImg.src=i.src;lbImg.alt=i.alt;lb.classList.add('open');}));
+lb.addEventListener('click',()=>lb.classList.remove('open'));
+
+/* architecture modules */
+const mods=[
+ ["Mission Manager","coord","Holds the 12 stations, the four bases, and the shared public plan that every UAV knows in advance."],
+ ["High-Level Policy","coord","Decides which station each UAV serves next. When a teammate seems late, a takeover rule lets another UAV claim its station — without any messages."],
+ ["World Model","coord","Belief Transformer. From the UAV's own state, anonymous detections, and the station board, it infers who each track is, where teammates will be in the next 2 s, and which station they head to."],
+ ["Global Planner","","Turns the chosen station into waypoints using the prior shelf map."],
+ ["Low-Level Policy","nav","RL local navigation (PPO, GRU memory). Flies toward the next waypoint and avoids obstacles and other UAVs using only onboard sensing."],
+ ["Perception","nav","160° field of view, 4 m range, LiDAR. Detections are anonymous: the sensor sees a UAV but not which teammate it is."],
+ ["Flight Controller","nav","Converts velocity and yaw-rate commands into UAV dynamics."],
+ ["Isaac Sim","","The shared simulation benchmark: vehicle dynamics, LiDAR, dynamic traffic, and mission scoring."]];
+const chips=document.getElementById('chips'),ci=document.getElementById('chipInfo');
+mods.forEach(([n,c,d])=>{const b=document.createElement('button');b.className='chip '+c;b.textContent=n;b.onclick=()=>{chips.querySelectorAll('.chip').forEach(x=>x.classList.remove('sel'));b.classList.add('sel');ci.innerHTML='<b>'+n+'</b> — '+d;};chips.appendChild(b);});
+
+/* scenarios */
+const sc=[
+ ["S0","Open-Single","One UAV flies from start to goal in open space with scripted moving traffic.",210,256,"moving box 100%"],
+ ["S1","Warehouse-Single","One UAV in a shelf warehouse with moving boxes; shelves block the view.",49,256,"moving box 89%"],
+ ["S2","Open-Multi","Four UAVs serve 12 stations in open space; teammates are the main obstacles.",229,256,"other UAV 100%"],
+ ["S3","Warehouse-Multi","Four UAVs serve 12 stations among shelves: occlusion plus teammates.",132,256,"other UAV 80%"]];
+const scen=document.getElementById('scen'),si=document.getElementById('scenInfo');
+function pick(k){scen.querySelectorAll('button').forEach((b,j)=>b.classList.toggle('sel',j===k));const s=sc[k];si.innerHTML=`<b>${s[0]} · ${s[1]}</b> — ${s[2]}<br>RL policy success: <b>${s[3]}/${s[4]} (${Math.round(100*s[3]/s[4])}%)</b> · main failure: ${s[5]}`;}
+sc.forEach((s,k)=>{const b=document.createElement('button');b.innerHTML=`${s[0]}<small>${s[1]}</small>`;b.onclick=()=>pick(k);scen.appendChild(b);});pick(0);
+
+/* RL bar chart */
+function rl(){const svg=document.getElementById('rlChart');svg.innerHTML='';const W=560,H=300,L=46,B=250,T=20,bw=70;
+ for(let v=0;v<=100;v+=25){const y=B-(B-T)*v/100;el('line',{x1:L,x2:W-10,y1:y,y2:y,stroke:'#E3E8EF'},svg);el('text',{x:L-8,y:y+4,'text-anchor':'end','font-size':12,fill:'#5B6B7F'},svg,v+'%');}
+ const cc=document.getElementById('cc').checked;
+ sc.forEach((s,k)=>{let n=s[3];const x=L+30+k*120;const alt=(k===1&&cc);if(alt)n=181;const p=n/s[4]*100,y=B-(B-T)*p/100;
+  const r=el('rect',{x,y,width:bw,height:B-y,rx:4,fill:alt?'#D4A537':(k%2? '#13294B':'#1F5596')},svg);
+  el('text',{x:x+bw/2,y:y-7,'text-anchor':'middle','font-size':14,'font-weight':700,fill:'#13294B'},svg,Math.round(p)+'%');
+  el('text',{x:x+bw/2,y:B+18,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#1B2430'},svg,s[0]);
+  el('text',{x:x+bw/2,y:B+34,'text-anchor':'middle','font-size':11.5,fill:'#5B6B7F'},svg,s[1]);
+  hover(r,`${s[0]} ${s[1]}: ${n}/${s[4]}`+(alt?' (with collision check)':` · failure: ${s[5]}`));});}
+document.getElementById('cc').onchange=rl;rl();
+
+/* WM line chart */
+(function(){const svg=document.getElementById('wmChart');const lab=["seen","<1","1–2","2–3","3–5","5–8","8–10","10–15","15–20"];
+ const tf=[0.77,0.75,0.89,2.09,2.13,2.14,2.06,2.03,2.07],pr=[2.73,2.53,2.59,2.49,2.43,2.30,2.17,2.18,2.29];
+ const L=46,R=550,T=16,B=250,ym=3,X=i=>L+20+i*(R-L-40)/(lab.length-1),Y=v=>B-(B-T)*v/ym;
+ el('rect',{x:L,y:T,width:X(2)+((X(3)-X(2))/2)-L,height:B-T,fill:'#FFF1CC'},svg);
+ el('text',{x:L+8,y:T+16,'font-size':12,'font-weight':700,fill:'#9A6B00'},svg,'use Transformer');
+ el('text',{x:(X(3)+R)/2,y:T+16,'text-anchor':'middle','font-size':12,'font-weight':700,fill:'#5B6B7F'},svg,'use public estimate');
+ for(let v=0;v<=3;v++){el('line',{x1:L,x2:R,y1:Y(v),y2:Y(v),stroke:'#E3E8EF'},svg);el('text',{x:L-8,y:Y(v)+4,'text-anchor':'end','font-size':12,fill:'#5B6B7F'},svg,v);}
+ el('text',{x:14,y:(T+B)/2,transform:`rotate(-90 14 ${(T+B)/2})`,'text-anchor':'middle','font-size':12,fill:'#5B6B7F'},svg,'2 s error (m)');
+ lab.forEach((t,i)=>el('text',{x:X(i),y:B+18,'text-anchor':'middle','font-size':11.5,fill:'#5B6B7F'},svg,t));
+ el('text',{x:(L+R)/2,y:B+38,'text-anchor':'middle','font-size':12,fill:'#5B6B7F'},svg,'time since teammate was last seen (s)');
+ [[pr,'#9AA5B4','Plan-only prior'],[tf,'#1F5596','Transformer']].forEach(([d,c,n])=>{el('polyline',{points:d.map((v,i)=>X(i)+','+Y(v)).join(' '),fill:'none',stroke:c,'stroke-width':3},svg);
+  d.forEach((v,i)=>{const p=el('circle',{cx:X(i),cy:Y(v),r:5,fill:c,stroke:'#fff','stroke-width':1.5},svg);hover(p,`${n} · ${lab[i]}: ${v.toFixed(2)} m`);});});
+ el('line',{x1:X(0),x2:X(0),y1:Y(2.73)+6,y2:Y(0.77)-8,stroke:'#D4A537','stroke-width':2,'marker-end':''},svg);
+ el('text',{x:X(0)+10,y:(Y(2.73)+Y(0.77))/2,'font-size':14,'font-weight':800,fill:'#9A6B00'},svg,'−72%');})();
+
+/* final eval grouped bars */
+(function(){const svg=document.getElementById('finChart');const m=[["Fixed schedule",125,78,'#9AA5B4'],["Public estimate",124,70,'#1F5596'],["Transformer + public",113,69,'#D4A537']];
+ const L=40,B=220,T=14,W=520;for(let v=0;v<=100;v+=25){const y=B-(B-T)*v/100;el('line',{x1:L,x2:W-10,y1:y,y2:y,stroke:'#E3E8EF'},svg);el('text',{x:L-6,y:y+4,'text-anchor':'end','font-size':12,fill:'#5B6B7F'},svg,v+'%');}
+ ["S2 Open","S3 Warehouse"].forEach((g,gi)=>{const gx=L+40+gi*230;el('text',{x:gx+95,y:B+20,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#1B2430'},svg,g);
+  m.forEach((r,k)=>{const n=r[1+gi],p=n/128*100,y=B-(B-T)*p/100,x=gx+k*65;const b=el('rect',{x,y,width:55,height:B-y,rx:4,fill:r[3]},svg);
+   el('text',{x:x+27.5,y:y-6,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#13294B'},svg,Math.round(p)+'%');hover(b,`${r[0]} · ${g}: ${n}/128`);});});
+ m.forEach((r,k)=>{el('rect',{x:L+10+k*160,y:B+34,width:12,height:12,rx:3,fill:r[3]},svg);el('text',{x:L+28+k*160,y:B+44,'font-size':12,fill:'#5B6B7F'},svg,r[0]);});})();
+
+/* tabs */
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('on',x===b));document.getElementById('tab-live').style.display=b.dataset.tab==='live'?'':'none';document.getElementById('tab-fig').style.display=b.dataset.tab==='fig'?'':'none';});
+
+/* nav highlight + presenter */
+const secs=[...document.querySelectorAll('main section')],links=[...document.querySelectorAll('#navlinks a')];
+let cur=0;
+function mark(i){cur=i;secs.forEach((s,j)=>s.classList.toggle('cur',j===i));const id=secs[i].id;links.forEach(a=>a.classList.toggle('active',a.getAttribute('href')==='#'+id));document.getElementById('pbar').style.width=((i+1)/secs.length*100)+'%';}
+const io=new IntersectionObserver(es=>{if(document.body.classList.contains('present'))return;es.forEach(e=>{if(e.isIntersecting){mark(secs.indexOf(e.target));}});},{rootMargin:'-40% 0px -55% 0px'});
+secs.forEach(s=>io.observe(s));
+function go(i){i=Math.max(0,Math.min(secs.length-1,i));mark(i);secs[i].scrollIntoView({behavior:'smooth',block:'start'});}
+const pb=document.getElementById('presentBtn');
+function setPresent(on){document.body.classList.toggle('present',on);pb.classList.toggle('on',on);pb.textContent=on?'Exit presenter':'Presenter mode';if(on)go(cur);}
+pb.onclick=()=>setPresent(!document.body.classList.contains('present'));
+document.addEventListener('keydown',e=>{if((e.key==='p'||e.key==='P')&&!e.metaKey&&!e.ctrlKey){setPresent(!document.body.classList.contains('present'));return;}if(e.key==='Escape'){lb.classList.remove('open');setPresent(false);return;}
+ if(!document.body.classList.contains('present'))return;
+ if(['ArrowRight','ArrowDown','PageDown',' '].includes(e.key)){e.preventDefault();go(cur+1);}
+ if(['ArrowLeft','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();go(cur-1);}});
+</script>
+</body>
+</html>
