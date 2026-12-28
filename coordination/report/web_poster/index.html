@@ -225,11 +225,13 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
       <div class="train"><b>PPO update</b>clip 0.2, lr 3e-4, 4 epochs</div>
       <div class="train"><b>Action rate</b>10 Hz; purple = training only</div>
     </div>
+    <ul class="notes">
+      <li><b>The warehouse is much harder:</b> success drops with one UAV and with four.</li>
+    </ul>
     </div><div>
     <svg class="chart" id="rlChart" viewBox="0 0 560 300" role="img" aria-label="RL success rate by scenario"></svg>
     <label class="toggle"><input type="checkbox" id="cc"> Show S1 with a hand-written collision check (uses the shelf map; not used in any table)</label>
     <ul class="notes">
-      <li><b>The warehouse is much harder:</b> success drops with one UAV and with four.</li>
       <li><b>Almost every failure is a collision:</b> moving boxes with one UAV, other UAVs with four.</li>
     </ul>
     </div></div>
