@@ -319,7 +319,7 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
       <button class="btn" data-tab="fig">Poster figure</button>
     </div>
     <p class="mobile-only hint" style="margin:0 0 10px">The interactive replay is built for a wide screen. On a phone, <a href="replay.html" target="_blank" rel="noopener">open it full screen</a> and turn the phone sideways.</p>
-    <div id="tab-live"><iframe class="replay" src="replay.html" title="Interactive trajectory replay" loading="lazy"></iframe></div>
+    <div id="tab-live"><iframe class="replay" id="replayFrame" src="replay.html" title="Interactive trajectory replay" loading="lazy"></iframe></div>
     <div id="tab-fig" style="display:none"><img class="zoom" src="assets/trajectory.png" alt="Trajectory prediction poster figure"></div>
   </div>
 </section>
@@ -452,6 +452,12 @@ function showCue(i){cueI=Math.max(0,Math.min(CUES.length-1,i));const c=CUES[cueI
  wmC.classList.toggle('chart-hl',c.chart);}
 document.getElementById('cuePrev').onclick=()=>showCue(cueI-1);document.getElementById('cueNext').onclick=()=>showCue(cueI+1);
 showCue(0);
+/* replay: make the Play button pulse until it is pressed */
+(function(){const fr=document.getElementById('replayFrame');if(!fr)return;
+ function nudge(){let d;try{d=fr.contentDocument;}catch(e){return;}if(!d)return;const p=d.getElementById('play');if(!p||p.dataset.nudged)return;p.dataset.nudged='1';
+  const st=d.createElement('style');st.textContent='@keyframes wpPulse{0%{box-shadow:0 0 0 0 rgba(212,165,55,.95)}70%{box-shadow:0 0 0 14px rgba(212,165,55,0)}100%{box-shadow:0 0 0 0 rgba(212,165,55,0)}}#play.wp-nudge{position:relative;animation:wpPulse 1.3s ease-out infinite;outline:2px solid #D4A537;outline-offset:2px}#play.wp-nudge::after{content:"Press Play to start";position:absolute;left:0;top:calc(100% + 9px);z-index:5;box-shadow:0 2px 8px rgba(0,0,0,.2);background:#D4A537;color:#13294B;font:700 12px/1 -apple-system,Segoe UI,Arial,sans-serif;padding:6px 9px;border-radius:5px;white-space:nowrap;pointer-events:none}#play.wp-nudge::before{content:"";position:absolute;left:16px;top:calc(100% + 3px);z-index:5;border:6px solid transparent;border-bottom-color:#D4A537;border-top:0;pointer-events:none}';
+  d.head.appendChild(st);p.classList.add('wp-nudge');p.addEventListener('click',()=>p.classList.remove('wp-nudge'),{once:true});}
+ fr.addEventListener('load',nudge);if(fr.contentDocument&&fr.contentDocument.readyState==='complete')nudge();})();
 /* phones: start on the static figure */
 if(window.matchMedia('(max-width:640px)').matches){const f=document.querySelector('[data-tab="fig"]');setTimeout(()=>f&&f.click(),0);}
 /* tabs */
