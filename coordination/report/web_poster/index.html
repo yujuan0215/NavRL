@@ -121,6 +121,27 @@ body.present .pkeys{display:block}
 .lb.open{display:flex}
 .lb img{max-width:96vw;max-height:92vh;background:#fff;border-radius:8px;padding:10px}
 .mobile-only{display:none}
+/* speaker cues */
+.cue-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-2px 0 12px}
+.cue{display:none;background:var(--navy);color:#fff;border-radius:10px;padding:14px 18px;margin:0 0 16px}
+.cue.open{display:block}
+.cue-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cue-n{font:700 12px var(--mono);color:#8FA6C4}
+.cue-where{font-weight:700;color:var(--gold)}
+.cue-dots{display:flex;gap:5px;margin-left:auto}
+.cue-dots i{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.25);cursor:pointer}
+.cue-dots i.on{background:var(--gold)}
+.cue ul{margin:10px 0 8px;padding-left:20px;font-size:18px;line-height:1.5}
+.cue li{margin:3px 0}
+.cue li b{color:#8FD3FF}
+.cue-key{border-left:3px solid var(--gold);padding:4px 10px;color:#DCE6F2;font-size:15px}
+.cue-nav{display:flex;gap:8px;margin-top:10px}
+.cue-nav button{font:600 13px var(--sans);background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:7px 14px;cursor:pointer}
+.cue-nav button:hover{background:rgba(255,255,255,.2)}
+.figbox{position:relative;overflow:hidden;border-radius:6px}
+.hl{position:absolute;border:3px solid var(--gold);border-radius:6px;box-shadow:0 0 0 2000px rgba(19,41,75,.38);pointer-events:none;opacity:0;transition:all .3s}
+.hl.on{opacity:1}
+.chart-hl{outline:3px solid var(--gold);outline-offset:4px;border-radius:6px}
 .tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
 @media (max-width:640px){
@@ -143,6 +164,7 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
   th,td{padding:7px 6px}
   .col-how{display:none}
   .take .big{font-size:28px}
+  .cue ul{font-size:16px}.cue{padding:12px 12px}
   .chart text{font-size:17px}
   .chart text.sm{font-size:13px}
   .mobile-only{display:block}
@@ -269,8 +291,18 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:30px 0 50px}
 <section id="wm">
   <div class="card">
     <h3 class="sub-h">World Model Design</h3>
+    <div class="cue-bar">
+      <button class="btn" id="cueBtn">Speaker cues</button>
+      <button class="btn" id="cueLang" style="display:none">中文</button>
+    </div>
+    <div class="cue" id="cue">
+      <div class="cue-top"><span class="cue-n" id="cueN"></span><span class="cue-where" id="cueWhere"></span><span class="cue-dots" id="cueDots"></span></div>
+      <ul id="cueList"></ul>
+      <div class="cue-key" id="cueKey"></div>
+      <div class="cue-nav"><button id="cuePrev">← Back</button><button id="cueNext">Next →</button></div>
+    </div>
     <div class="split" style="align-items:center"><div>
-    <img class="zoom" src="assets/world_model.png" alt="Belief Transformer architecture and prediction error result">
+    <div class="figbox"><img class="zoom" src="assets/world_model.png" alt="Belief Transformer architecture and prediction error result"><div class="hl" id="wmHl"></div></div>
     <p class="hint">Click or tap the figure to enlarge. Hover or tap the chart for exact values.</p>
     <p style="margin:10px 0 0">While a teammate is in view or was seen &lt; 2 s ago, the 2 s prediction error drops from <b>2.73 m</b> to <b>0.77 m</b> (<b>−72%</b>). In that zone (8.3% of the time), rule-based navigation success rises from 30/60 to 40/60.</p>
     </div><div>
@@ -403,6 +435,37 @@ document.getElementById('cc').onchange=rl;rl();
    el('text',{x:x+27.5,y:y-6,'text-anchor':'middle','font-size':13,'font-weight':700,fill:'#13294B'},svg,Math.round(p)+'%');hover(b,`${r[0]} · ${g}: ${n}/128`);});});
  m.forEach((r,k)=>{el('rect',{x:L+10+k*160,y:B+34,width:12,height:12,rx:3,fill:r[3]},svg);el('text',{x:L+28+k*160,y:B+44,'font-size':12,fill:'#5B6B7F',class:'sm'},svg,r[0]);});})();
 
+/* speaker cues for World Model */
+const CUES=[
+ {box:null,chart:false,
+  zh:{w:'指：World Model Design 標題',li:['無人機之間<b>不能通訊</b>','問題：隊友<b>現在在哪</b>？<b>等一下去哪</b>？','做法：每台自己維護一個<b>世界模型</b>'],k:'用自己看到的東西，去推估看不到的隊友。'},
+  en:{w:'Point to: World Model Design',li:['Drones <b>cannot talk</b> to each other','Question: where is each teammate <b>now</b>, and where <b>next</b>?','Idea: every drone keeps its own <b>world model</b>'],k:'Estimate teammates from what the drone can sense by itself.'}},
+ {box:[0,13,17.8,74],chart:false,
+  zh:{w:'指：(a) 左邊三個輸入',li:['自己過去 <b>2 秒</b>的狀態','<b>匿名軌跡</b>：160°、4 m，看得到物體、不知道是誰','<b>站點看板</b>：哪些站完成、哪些還沒'],k:'三種輸入全部是這台無人機自己拿得到的。'},
+  en:{w:'Point to: the three inputs in (a)',li:['Own state over the last <b>2 s</b>','<b>Anonymous tracks</b>: 160°, 4 m, no IDs','<b>Station board</b>: done vs. pending'],k:'All three inputs are available on board.'}},
+ {box:[19,13,28.5,84],chart:false,
+  zh:{w:'指：Encoder → Decoder',li:['Encoder：<b>self-attention</b> 把輸入混在一起','每個隊友一個 <b>query</b>，來自起飛前的初始任務','Decoder 用 <b>cross-attention</b> 讀記憶'],k:'每個隊友各問一次：「根據我看到的，你在哪？」'},
+  en:{w:'Point to: Encoder → Decoder',li:['Encoder mixes the inputs with <b>self-attention</b>','One <b>query per teammate</b>, from its initial task','Decoder reads the memory via <b>cross-attention</b>'],k:'Each teammate query asks: given what I sense, where are you?'}},
+ {box:[48,13,15,75],chart:false,
+  zh:{w:'指：右邊三個輸出',li:['<b>Identity</b>：看到的軌跡是誰','<b>Trajectory</b>：未來 2 秒位置，含不確定度','<b>Intent</b>：下一個要去的站'],k:'隊友真實位置只當訓練標籤和評分，不會餵進模型。'},
+  en:{w:'Point to: the three outputs',li:['<b>Identity</b>: which track is who','<b>Trajectory</b>: next 2 s, mean ± uncertainty','<b>Intent</b>: next station'],k:'True positions are only training labels and scores, never input.'}},
+ {box:[68.5,16,10.8,62],chart:true,
+  zh:{w:'指：(b) 黃色區與 −72%',li:['看得到或剛消失 <b>&lt; 2 秒</b>：誤差 <b>−72%</b>（2.73 → 0.77 m）','超過 2 秒兩者差不多 → 改用<b>公開計畫</b>','這樣切換：任務成功 <b>30/60 → 40/60</b>'],k:'結論：剛看到隊友時，Transformer 預測得準很多。'},
+  en:{w:'Point to: the gold zone and −72%',li:['In view or seen <b>&lt; 2 s</b> ago: error <b>−72%</b> (2.73 → 0.77 m)','After 2 s they are similar → switch to the <b>public plan</b>','With this switch: success <b>30/60 → 40/60</b>'],k:'Key result: right after seeing a teammate, the Transformer is far more accurate.'}}];
+let cueI=0,cueL='zh';
+const cue=document.getElementById('cue'),cueBtn=document.getElementById('cueBtn'),cueLang=document.getElementById('cueLang'),hl=document.getElementById('wmHl'),wmC=document.getElementById('wmChart');
+const dots=document.getElementById('cueDots');CUES.forEach((_,i)=>{const d=document.createElement('i');d.onclick=()=>showCue(i);dots.appendChild(d);});
+function showCue(i){cueI=Math.max(0,Math.min(CUES.length-1,i));const c=CUES[cueI],t=c[cueL];
+ document.getElementById('cueN').textContent=(cueI+1)+' / '+CUES.length;document.getElementById('cueWhere').textContent=t.w;
+ document.getElementById('cueList').innerHTML=t.li.map(x=>'<li>'+x+'</li>').join('');document.getElementById('cueKey').textContent=t.k;
+ [...dots.children].forEach((d,j)=>d.classList.toggle('on',j===cueI));
+ if(c.box){const[x,y,w,h]=c.box;Object.assign(hl.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'});hl.classList.add('on');}else hl.classList.remove('on');
+ wmC.classList.toggle('chart-hl',c.chart);
+ document.getElementById('cuePrev').textContent=cueL==='zh'?'← 上一步':'← Back';document.getElementById('cueNext').textContent=cueL==='zh'?'下一步 →':'Next →';}
+cueBtn.onclick=()=>{const on=!cue.classList.contains('open');cue.classList.toggle('open',on);cueBtn.classList.toggle('on',on);cueLang.style.display=on?'':'none';cueBtn.textContent=on?'Hide cues':'Speaker cues';if(on)showCue(cueI);else{hl.classList.remove('on');wmC.classList.remove('chart-hl');}};
+cueLang.onclick=()=>{cueL=cueL==='zh'?'en':'zh';cueLang.textContent=cueL==='zh'?'English':'中文';showCue(cueI);};
+cueLang.textContent='English';
+document.getElementById('cuePrev').onclick=()=>showCue(cueI-1);document.getElementById('cueNext').onclick=()=>showCue(cueI+1);
 /* phones: start on the static figure */
 if(window.matchMedia('(max-width:640px)').matches){const f=document.querySelector('[data-tab="fig"]');setTimeout(()=>f&&f.click(),0);}
 /* tabs */
