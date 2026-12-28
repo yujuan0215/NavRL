@@ -47,7 +47,9 @@ section{padding:18px 0 6px}
 .ph{display:flex;justify-content:space-between;align-items:baseline;padding:8px 12px 7px;border-bottom:1px solid var(--line)}
 .ph .t{font:600 14px/1.2 var(--sans);color:var(--navy)}
 .ph .t i{font-style:normal;color:var(--mute);font-weight:500;margin-right:6px}
-.ph .s{font:11.5px/1.2 var(--mono);color:var(--mute)}
+.ph .s{font:11.5px/1.2 var(--mono);color:var(--mute);white-space:nowrap;flex:none}
+.ph{gap:10px}.ph .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+@media (max-width:1500px){.ph .s{display:none}}
 .cv{position:relative;width:100%;aspect-ratio:1.42/1}
 .cv canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 /* lower */
@@ -89,6 +91,17 @@ table.rt{width:100%;border-collapse:collapse;font:13px/1.2 var(--mono)}
 .take ol{margin:6px 0 0;padding-left:20px} .take li{margin-bottom:7px}
 .take b{color:var(--navy)}
 @media (max-width:1500px){.cases{grid-template-columns:repeat(3,1fr)}.res{grid-template-columns:1fr 1fr}.mast h1{font-size:26px}}
+.howto{display:grid;grid-template-columns:.62fr repeat(5,1fr);gap:0;margin-top:12px;background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.howto>div{padding:9px 12px;border-right:1px solid var(--line);display:flex;gap:10px;align-items:center;cursor:help}
+.howto>div:last-child{border-right:0}
+.howto .k{font:700 12.5px/1.15 var(--sans);color:var(--navy);white-space:nowrap} .howto .d{font-size:12px;line-height:1.3;color:var(--mute);margin-top:2px}
+.howto svg{flex:none}
+.howto .hl{font:700 11px/1.3 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:#fff;background:var(--navy);justify-content:center;text-align:center;cursor:default}
+#tip{position:fixed;z-index:50;pointer-events:none;max-width:340px;background:#0B2545;color:#E8EEF6;border-radius:6px;padding:9px 12px 10px;font-size:13px;line-height:1.45;box-shadow:0 6px 24px rgba(11,37,69,.28);display:none}
+#tip .tt{font-weight:700;color:#fff;margin-bottom:3px;font-size:13.5px}
+#tip b{color:#fff} #tip b.ok{color:#8FD3FF} #tip b.no{color:#FFC2A8} #tip u{text-decoration-color:#FFC2A8}
+.tdot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:0;border:1.5px solid #fff}
+.cv canvas{cursor:crosshair}
 footer{color:var(--mute);font-size:12px;padding:14px 0 22px;line-height:1.5}
 kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:1px 5px;background:#fff}
 </style>
@@ -110,13 +123,14 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;b
 
 <div class="wrap">
 <section>
-  <div class="sec-h"><h2>Interactive replay</h2><span class="note">Pick a case. <kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> step 0.25 s · <kbd>1</kbd>–<kbd>6</kbd> cases · <kbd>K</kbd> key moment · click the chart to seek</span></div>
+  <div class="sec-h"><h2>Interactive replay</h2><span class="note">Pick a case. <b>Hover any mark for an explanation.</b> <kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> step 0.25 s · <kbd>1</kbd>–<kbd>6</kbd> cases · <kbd>K</kbd> key moment · click the chart to seek</span></div>
   <div class="cases" id="cases"></div>
+  <div class="howto" id="howto"><div class="hl">How to read<br>(hover for more)</div><div data-tip="SEEN now|The teammate is inside the observer's 160°, 4 m sensor cone at this moment. The corner box is the detection; it moves with the teammate because the sensor re-detects it every frame. The sensor only reports an anonymous track (position + velocity), not which UAV it is."><svg width="44" height="30" viewBox="0 0 44 30"><g transform="translate(22,15)"><line x1="-6" y1="-6" x2="6" y2="6" stroke="#1B2430" stroke-width="1.6" /><line x1="-6" y1="6" x2="6" y2="-6" stroke="#1B2430" stroke-width="1.6" /><circle cx="6" cy="6" r="3.6" fill="#D55E0050" stroke="#D55E00"/><circle cx="-6" cy="6" r="3.6" fill="#D55E0050" stroke="#D55E00"/><circle cx="6" cy="-6" r="3.6" fill="#D55E0050" stroke="#D55E00"/><circle cx="-6" cy="-6" r="3.6" fill="#D55E0050" stroke="#D55E00"/><circle r="3.4" fill="#D55E00"/></g><path d="M8 6 V2 H13 M31 2 H36 V6 M36 24 V28 H31 M13 28 H8 V24" fill="none" stroke="#D55E00" stroke-width="2.2"/></svg><div><div class="k">SEEN now</div><div class="d">inside the sensor cone; the box follows it while it is tracked</div></div></div><div data-tip="Not seen|The teammate is outside the sensor cone, so the observer does NOT know where it is. Its real position is drawn faded only so you can judge the prediction (checkbox: show true positions of unseen teammates)."><svg width="44" height="30" viewBox="0 0 44 30"><g transform="translate(22,15)" opacity=".5"><line x1="-6" y1="-6" x2="6" y2="6" stroke="#D55E00" stroke-width="1.6" stroke-dasharray="3 2"/><line x1="-6" y1="6" x2="6" y2="-6" stroke="#D55E00" stroke-width="1.6" stroke-dasharray="3 2"/><circle cx="6" cy="6" r="3.6" fill="#fff" stroke="#D55E00"/><circle cx="-6" cy="6" r="3.6" fill="#fff" stroke="#D55E00"/><circle cx="6" cy="-6" r="3.6" fill="#fff" stroke="#D55E00"/><circle cx="-6" cy="-6" r="3.6" fill="#fff" stroke="#D55E00"/><circle r="3.4" fill="#fff" stroke="#D55E00"/></g></svg><div><div class="k">Not seen</div><div class="d">faded: true position, shown only to the audience</div></div></div><div data-tip="True path (next 2 s)|Thick light line: where the teammate really goes in the next 2 seconds. This is the answer key used to score the prediction; the UAV never gets it."><svg width="44" height="30" viewBox="0 0 44 30"><line x1="4" y1="15" x2="40" y2="15" stroke="#D55E00" stroke-opacity=".42" stroke-width="7" stroke-linecap="round"/></svg><div><div class="k">True path (next 2 s)</div><div class="d">the answer key; never given to the UAV</div></div></div><div data-tip="Predicted path (next 2 s)|Dashed line: the Transformer's guess, computed only from the observer's own sensor history, the public station board and the public plan. Hollow circle = 0.25 s ahead, arrow = 2 s ahead. The closer it is to the thick line, the better."><svg width="44" height="30" viewBox="0 0 44 30"><line x1="10" y1="15" x2="34" y2="15" stroke="#D55E00" stroke-width="2.6" stroke-dasharray="7 4"/><circle cx="8" cy="15" r="5" fill="#fff" stroke="#D55E00" stroke-width="2.2"/><path d="M40 15 L32 11 L32 19Z" fill="#D55E00"/></svg><div><div class="k">Predicted path (next 2 s)</div><div class="d">the Transformer's guess, from the observer's own sensing</div></div></div><div data-tip="Plan-only guess|Dotted grey line: where the public schedule says the teammate should be, with no sensing. If the Transformer is not closer than this, it adds nothing."><svg width="44" height="30" viewBox="0 0 44 30"><line x1="4" y1="15" x2="40" y2="15" stroke="#5B6B7F" stroke-width="1.8" stroke-dasharray="1.5 3.5"/></svg><div><div class="k">Plan-only guess</div><div class="d">public schedule only; the baseline</div></div></div></div>
 
   <div class="stage">
     <div class="panel"><div class="ph"><div class="t"><i>(a)</i>Top-down · spectator</div><div class="s" id="sA">ground truth for reference</div></div><div class="cv"><canvas id="cTop"></canvas></div></div>
-    <div class="panel"><div class="ph"><div class="t"><i>(b)</i>Ego frame · heading up</div><div class="s" id="sB"></div></div><div class="cv"><canvas id="cEgo"></canvas></div></div>
-    <div class="panel"><div class="ph"><div class="t"><i>(c)</i>Onboard first-person view · 200° panorama</div><div class="s" id="sC"></div></div><div class="cv"><canvas id="cCam"></canvas></div></div>
+    <div class="panel"><div class="ph"><div class="t"><i>(b)</i>Observer's view · heading up</div><div class="s" id="sB"></div></div><div class="cv"><canvas id="cEgo"></canvas></div></div>
+    <div class="panel"><div class="ph"><div class="t"><i>(c)</i>First-person · 200° panorama</div><div class="s" id="sC"></div></div><div class="cv"><canvas id="cCam"></canvas></div></div>
   </div>
 
   <div class="lower">
@@ -130,7 +144,7 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;b
         <div class="seg" id="obs"></div>
         <label class="chk"><input type="checkbox" id="optPlan" checked> plan-only prior</label>
         <label class="chk"><input type="checkbox" id="optTrail" checked> trails</label>
-        <label class="chk"><input type="checkbox" id="optGhost" checked> hidden truth in (b)(c)</label>
+        <label class="chk"><input type="checkbox" id="optGhost" checked> show true positions of unseen teammates</label>
         <span class="clock" id="clock">t = 0.0 s</span>
       </div>
       <div class="chart"><canvas id="cChart"></canvas></div>
@@ -167,6 +181,7 @@ kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;b
 </section>
 
 <footer>Offline replay of the Transformer world model (held-out seeds 30040–30059, open_multi arena, 4 UAVs, 12 stations). The model never receives teammate positions or IDs: tracks are anonymous and only exist inside the sensor cone; ground truth is used for scoring and the spectator view only. "Plan only" = the public schedule's position for that time, with no sensing. Panel (c) is a 200° panoramic render of the same replay from the observer (1.5 m altitude, level horizon), not a camera recording; the shaded sides are outside the 160° sensor cone. In these runs the UAVs hold a near-constant heading (+x), so the cone faces roughly the same way throughout.</footer>
+<div id="tip"></div>
 </div>
 
 <script>
@@ -190,7 +205,7 @@ const NAVY="#0B2545", BLUE="#1F6FB4", MUTE="#5B6B7F", GRID="#E3E9F0", GRID2="#CB
 const FOV = DATA.fov_deg/2*Math.PI/180, RNG = DATA.range_m, H = DATA.horizon;
 const EP = {}; DATA.episodes.forEach(e=>EP[e.seed]=e);
 
-const S = {ci:0, ep:null, obs:0, t:0, playing:false, speed:1, plan:true, trail:true, ghost:true, series:null};
+const S = {focus:null, mouse:null, ci:0, ep:null, obs:0, t:0, playing:false, speed:1, plan:true, trail:true, ghost:true, series:null};
 
 // ---------- utils
 const $ = id=>document.getElementById(id);
@@ -229,12 +244,58 @@ function series(){ // per-frame errors for chart
   return out;
 }
 
+let placed=[];
+function tag(g,p,txt,col,opt={}){g.save();g.font=`${opt.bold===false?500:650} ${opt.size||12}px -apple-system,Helvetica,Arial`;const w=g.measureText(txt).width+8,h=(opt.size||12)+6;
+  let x=p[0]+(opt.dx??8),y=p[1]+(opt.dy??-8)-h; if(opt.align==="left")x=p[0]-(opt.dx??8)-w;
+  {const cw=g.canvas.width/(window.devicePixelRatio||1);x=Math.max(2,Math.min(x,cw-w-2));y=Math.max(26,y);}
+  const hit=(x,y)=>placed.some(r=>x<r[0]+r[2]&&x+w>r[0]&&y<r[1]+r[3]&&y+h>r[1]);
+  for(let n=0;n<8&&hit(x,y);n++)y+=(n%2?-1:1)*(n+1)*(h+2);placed.push([x,y,w,h]);
+  g.fillStyle=opt.fill||"rgba(255,255,255,.9)";g.fillRect(x,y,w,h);if(opt.box){g.strokeStyle=col;g.lineWidth=1.2;g.strokeRect(x+.5,y+.5,w-1,h-1);}
+  g.fillStyle=opt.fill?"#fff":col;g.textBaseline="middle";g.fillText(txt,x+4,y+h/2+.5);g.restore();return [x,y,w,h];}
+
+// ---------- hover registry
+const HITS={cTop:[],cEgo:[],cCam:[]};
+let CUR=null; // which canvas is being drawn
+function hit(spec){HITS[CUR].push(spec);}
+function segDist(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;let t=l?((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);}
+function inPoly(p,pts){let c=false;for(let i=0,j=pts.length-1;i<pts.length;j=i++){const a=pts[i],b=pts[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;}
+function findHit(id,p){let best=null,bs=1e9;
+  for(const h of HITS[id]){let s;
+    if(h.k==="pt")s=Math.hypot(p[0]-h.p[0],p[1]-h.p[1])-h.r;
+    else if(h.k==="rect")s=(p[0]>=h.r[0]&&p[0]<=h.r[0]+h.r[2]&&p[1]>=h.r[1]&&p[1]<=h.r[1]+h.r[3])?-1:1e9;
+    else if(h.k==="line"){s=1e9;for(const seg of h.segs)for(let i=0;i<seg.length-1;i++)s=Math.min(s,segDist(p,seg[i],seg[i+1]));s-=h.tol||5;s+=.5;}
+    else if(h.k==="poly")s=inPoly(p,h.pts)?8:1e9;
+    s-= (h.pri||0);
+    if(s<=0.5&&s<bs){bs=s;best=h;}}
+  return best;}
+
+// ---------- explanations (live text)
+function statusText(m){return m.inView?`<b class="ok">SEEN right now</b>: inside U${S.obs}'s sensor cone.`:(m.since>=90?`<b class="no">NOT seen</b>: never entered U${S.obs}'s sensor cone so far.`:`<b class="no">NOT seen</b>: last seen ${m.since.toFixed(1)} s ago.`);}
+const X_=S=>S;
+function tipMate(m,what){const o=S.obs,u=m.u,c=COL[u];const head=`<span class="tdot" style="background:${c}"></span>`;
+  switch(what){
+  case "true_now": return {t:`${head}U${u} · true position now`,b:`Where U${u} really is. ${statusText(m)}<br>${m.inView?`U${o} detects it, so this matches what U${o} sees.`:`U${o} does <u>not</u> know this. It is drawn only so the audience can check the prediction.`}${m.late?`<br>U${u} started ${S.ep.delay.toFixed(0)} s late.`:""}`};
+  case "seen": return {t:`${head}SEEN: detection box on U${u}`,b:`U${u} is inside U${o}'s 160°, 4 m sensor cone, so the sensor detects it now. The box moves with U${u} because the sensor tracks it every frame.<br>The sensor gives an <b>anonymous</b> track (position + velocity), not the name "U${u}"; the Transformer has to work out which teammate it is.`};
+  case "ghost": return {t:`${head}U${u} · not seen (true position)`,b:`${statusText(m)}<br>Faded = U${o} cannot see it. Its real position is drawn only for the audience; U${o} has to <b>guess</b> where it is (dashed line).`};
+  case "true_path": return {t:`${head}True path of U${u}, next 2 s`,b:`What U${u} actually does in the next 2 s. This is the <b>answer key</b>: used only to score the prediction, never given to U${o}.`};
+  case "pred": return {t:`${head}Transformer prediction for U${u}`,b:`U${o}'s guess of U${u}'s next 2 s, made only from U${o}'s own sensor history, the station board and the public plan.<br>Hollow circle = predicted position 0.25 s ahead, arrow = 2 s ahead.<br>Average error vs. the true path: <b>${m.tf.toFixed(2)} m</b> (plan only: ${m.pl.toFixed(2)} m).`};
+  case "plan": return {t:`${head}Plan-only guess for U${u}`,b:`Where the public schedule says U${u} should be in the next 2 s, with no sensing at all. Baseline to compare against.<br>Average error: <b>${m.pl.toFixed(2)} m</b>.`};
+  case "gap": return {t:`${head}Error at +2 s for U${u}`,b:`Distance between the predicted and true position 2 s ahead: ${hypot(m.pred[H-1],m.fut[H-1]).toFixed(2)} m.`};
+  }}
+const TIP_OBS=()=>({t:`<span class="tdot" style="background:${COL[S.obs]}"></span>U${S.obs} · the observer`,b:`Every prediction on screen is made by U${S.obs}, using only what U${S.obs} itself senses. Switch observer with the U0–U3 buttons.`});
+const TIP_FOV=()=>({t:`Sensor cone of U${S.obs}`,b:`160° wide, 4 m range. Only teammates inside this area are detected. On average a teammate is inside it only 3.1% of the time.`});
+const TIP_ST=(e,k,dn)=>({t:`Station ${e.station_ids[k]}`,b:dn?`Already serviced. The station board is public, so every UAV knows this.`:`Still waiting to be serviced.`});
+const TIP_BASE=u=>({t:`<span class="tdot" style="background:${COL[u]}"></span>Home base of U${u}`,b:`Where U${u} starts. A late UAV waits here.`});
+const TIP_TRAIL=u=>({t:`<span class="tdot" style="background:${COL[u]}"></span>U${u}, last 6 s`,b:`Where U${u} has been (true, spectator view).`});
+const TIP_OUT=()=>({t:`Outside the sensor cone`,b:`U${S.obs} cannot see anything in the shaded side areas.`});
+const dim=(g,m)=>{g.globalAlpha=(S.focus==null||S.focus===m.u)?1:.15;};
+
 // ---------- common drawing
 function dashed(g,pts,col,w,dash){g.save();g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.lineCap="round";g.lineJoin="round";g.beginPath();pts.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke();g.restore();}
 function dot(g,p,r,fill,stroke,w){g.beginPath();g.arc(p[0],p[1],r,0,2*Math.PI);if(fill){g.fillStyle=fill;g.fill();}if(stroke){g.lineWidth=w||1.5;g.strokeStyle=stroke;g.stroke();}}
 function arrowHead(g,a,b,col,s){const ang=Math.atan2(b[1]-a[1],b[0]-a[0]);g.save();g.fillStyle=col;g.translate(b[0],b[1]);g.rotate(ang);g.beginPath();g.moveTo(0,0);g.lineTo(-s,-s*.55);g.lineTo(-s,s*.55);g.closePath();g.fill();g.restore();}
-function quad(g,p,ang,s,col,alpha,ghost){ // quadrotor glyph, ang = screen angle of heading
-  g.save();g.translate(p[0],p[1]);g.rotate(ang);g.globalAlpha=alpha??1;
+function quad(g,p,ang,s,col,alpha,ghost){
+  g.save();g.translate(p[0],p[1]);g.rotate(ang);g.globalAlpha*=(alpha??1);
   const d=s*.62;g.strokeStyle=ghost?col:"#1B2430";g.lineWidth=Math.max(1,s*.16);if(ghost)g.setLineDash([3,2]);
   g.beginPath();g.moveTo(-d,-d);g.lineTo(d,d);g.moveTo(-d,d);g.lineTo(d,-d);g.stroke();
   for(const[x,y]of[[d,d],[d,-d],[-d,d],[-d,-d]]){g.beginPath();g.arc(x,y,s*.38,0,2*Math.PI);g.fillStyle=ghost?"rgba(255,255,255,.6)":hexA(col,.30);g.fill();g.strokeStyle=col;g.lineWidth=Math.max(1,s*.12);g.stroke();}
@@ -242,17 +303,23 @@ function quad(g,p,ang,s,col,alpha,ghost){ // quadrotor glyph, ang = screen angle
   g.beginPath();g.moveTo(s*1.05,0);g.lineTo(s*.55,-s*.28);g.lineTo(s*.55,s*.28);g.closePath();g.fillStyle=ghost?col:NAVY;g.fill();
   g.restore();
 }
-let placed=[];
-function tag(g,p,txt,col,opt={}){g.save();g.font=`${opt.bold===false?500:650} ${opt.size||12}px -apple-system,Helvetica,Arial`;const w=g.measureText(txt).width+8,h=(opt.size||12)+6;
-  let x=p[0]+(opt.dx??8),y=p[1]+(opt.dy??-8)-h; if(opt.align==="left")x=p[0]-(opt.dx??8)-w;
-  const hit=(x,y)=>placed.some(r=>x<r[0]+r[2]&&x+w>r[0]&&y<r[1]+r[3]&&y+h>r[1]);
-  for(let n=0;n<8&&hit(x,y);n++)y+=(n%2?-1:1)*(n+1)*(h+2);placed.push([x,y,w,h]);
-  g.fillStyle="rgba(255,255,255,.88)";g.fillRect(x,y,w,h);if(opt.box){g.strokeStyle=col;g.lineWidth=1;g.strokeRect(x+.5,y+.5,w-1,h-1);}
-  g.fillStyle=col;g.textBaseline="middle";g.fillText(txt,x+4,y+h/2+.5);g.restore();}
+function seenBox(g,q,b,c){ // detection box with corner brackets
+  g.save();g.strokeStyle=c;g.lineWidth=2.2;const L=b*.55;
+  for(const[sx,sy]of[[-1,-1],[1,-1],[1,1],[-1,1]]){g.beginPath();g.moveTo(q[0]+sx*b,q[1]+sy*b-sy*L);g.lineTo(q[0]+sx*b,q[1]+sy*b);g.lineTo(q[0]+sx*b-sx*L,q[1]+sy*b);g.stroke();}
+  g.lineWidth=1;g.setLineDash([2,3]);g.strokeRect(q[0]-b,q[1]-b,2*b,2*b);g.restore();}
+// draw the three elements of one teammate in a 2-D frame (P maps world -> screen)
+function mateLayers(g,m,P,opt){const c=COL[m.u];
+  g.save();dim(g,m);
+  if(S.plan){const pl=m.plan.map(P);dashed(g,pl,hexA("#5B6B7F",.85),1.6,[1.5,3.5]);hit({k:"line",segs:[pl],tol:4,u:m.u,tip:()=>tipMate(m,"plan")});}
+  if(opt.truth){const tp=[m.now,...m.fut].map(P);dashed(g,tp,hexA(c,opt.faint?.22:.42),7);hit({k:"line",segs:[tp],tol:5,u:m.u,tip:()=>tipMate(m,"true_path")});}
+  const pp=m.pred.map(P);dashed(g,pp,c,2.6,[7,4]);arrowHead(g,pp[H-2],pp[H-1],c,10);dot(g,pp[0],6,"#fff",c,2.4);
+  hit({k:"line",segs:[pp],tol:5,u:m.u,pri:1,tip:()=>tipMate(m,"pred")});hit({k:"pt",p:pp[0],r:8,u:m.u,pri:2,tip:()=>tipMate(m,"pred")});
+  if(opt.gap&&opt.truth){const a=P(m.fut[H-1]);dashed(g,[a,pp[H-1]],"#7A8798",1,[2,2]);}
+  g.restore();return pp;}
 
 // ---------- (a) top-down
 function drawTop(sn){
-  const [g,W,Hh]=setup($("cTop")); placed=[]; const e=S.ep, [x0,x1]=DATA.xl,[y0,y1]=DATA.yl, pad=26;
+  CUR="cTop";HITS.cTop=[];const [g,W,Hh]=setup($("cTop")); placed=[]; const e=S.ep, [x0,x1]=DATA.xl,[y0,y1]=DATA.yl, pad=26;
   const sc=Math.min((W-2*pad)/(x1-x0),(Hh-2*pad)/(y1-y0)), ox=(W-sc*(x1-x0))/2, oy=(Hh-sc*(y1-y0))/2;
   const P=p=>[ox+(p[0]-x0)*sc, oy+(y1-p[1])*sc];
   g.fillStyle="#fff";g.fillRect(0,0,W,Hh);
@@ -260,136 +327,122 @@ function drawTop(sn){
   for(let x=Math.ceil(x0);x<=x1;x++){g.strokeStyle=x%4===0?GRID2:GRID;g.lineWidth=1;g.beginPath();g.moveTo(...P([x,y0]));g.lineTo(...P([x,y1]));g.stroke();}
   for(let y=Math.ceil(y0);y<=y1;y++){g.strokeStyle=y%4===0?GRID2:GRID;g.beginPath();g.moveTo(...P([x0,y]));g.lineTo(...P([x1,y]));g.stroke();}
   g.strokeStyle="#9FB0C6";g.lineWidth=1.2;g.strokeRect(ox,oy,sc*(x1-x0),sc*(y1-y0));
-  // axes ticks
   g.fillStyle=MUTE;g.font="10.5px ui-monospace,Menlo,monospace";g.textAlign="center";
   for(let x=-8;x<=8;x+=4)g.fillText(x+"",P([x,y0])[0],P([x,y0])[1]+13);
   g.textAlign="right";for(let y=-4;y<=4;y+=4)g.fillText(y+"",ox-5,P([x0,y])[1]+3);g.textAlign="left";
-  // scale bar
   const sb=P([x1-2.6,y0+.55]);g.strokeStyle=NAVY;g.lineWidth=2;g.beginPath();g.moveTo(sb[0],sb[1]);g.lineTo(sb[0]+2*sc,sb[1]);g.stroke();
   g.fillStyle=NAVY;g.font="600 10.5px ui-monospace,Menlo,monospace";g.fillText("2 m",sb[0]+2*sc+5,sb[1]+4);
-  // stations
   e.stations.forEach((s,k)=>{const q=P(s),d=sc*.22,dn=sn.done[k];g.fillStyle=dn?"#D3DCE7":"#fff";g.strokeStyle=dn?"#9FB0C6":"#33435A";g.lineWidth=1.3;g.fillRect(q[0]-d,q[1]-d,2*d,2*d);g.strokeRect(q[0]-d,q[1]-d,2*d,2*d);
-    g.fillStyle=dn?"#9FB0C6":MUTE;g.font="9.5px ui-monospace,Menlo,monospace";g.fillText(e.station_ids[k],q[0]+d+2,q[1]-d);});
-  e.bases.forEach((b,u)=>{const q=P(b),d=sc*.2;g.strokeStyle=COL[u];g.lineWidth=1.4;g.beginPath();g.moveTo(q[0],q[1]-d);g.lineTo(q[0]+d,q[1]+d*.8);g.lineTo(q[0]-d,q[1]+d*.8);g.closePath();g.stroke();});
-  // FOV of observer
+    g.fillStyle=dn?"#9FB0C6":MUTE;g.font="9.5px ui-monospace,Menlo,monospace";g.fillText(e.station_ids[k],q[0]+d+2,q[1]-d);hit({k:"pt",p:q,r:d+3,tip:()=>TIP_ST(e,k,dn)});});
+  e.bases.forEach((b,u)=>{const q=P(b),d=sc*.2;g.strokeStyle=COL[u];g.lineWidth=1.4;g.beginPath();g.moveTo(q[0],q[1]-d);g.lineTo(q[0]+d,q[1]+d*.8);g.lineTo(q[0]-d,q[1]+d*.8);g.closePath();g.stroke();hit({k:"pt",p:q,r:d+3,tip:()=>TIP_BASE(u)});});
   const o=S.obs, me=P(sn.me), a0=-sn.myaw;
   g.save();g.beginPath();g.rect(ox,oy,sc*(x1-x0),sc*(y1-y0));g.clip();
   g.beginPath();g.moveTo(...me);g.arc(me[0],me[1],RNG*sc,a0-FOV,a0+FOV);g.closePath();g.fillStyle=hexA(COL[o],.10);g.fill();g.strokeStyle=hexA(COL[o],.55);g.lineWidth=1;g.stroke();g.restore();
-  // trails
-  if(S.trail){const [i]=fr(e,S.t);for(let u=0;u<4;u++){const pts=[];for(let k=Math.max(0,i-24);k<=i;k++)pts.push(P(e.truth[k][u]));pts.push(P(sn.all[u].p));dashed(g,pts,hexA(COL[u],.35),2);}}
-  // predictions
-  sn.mates.forEach(m=>{const c=COL[m.u];
-    if(S.plan)dashed(g,m.plan.map(P),hexA("#5B6B7F",.8),1.4,[1.5,3]);
-    dashed(g,[m.now,...m.fut].map(P),hexA(c,.45),6);
-    dashed(g,m.pred.map(P),c,2.4,[6,4]);const pp=m.pred.map(P);arrowHead(g,pp[H-2],pp[H-1],c,9);
-    dashed(g,[P(m.fut[H-1]),pp[H-1]],"#7A8798",1,[2,2]);
-    dot(g,pp[0],5.5,"#fff",c,2.2);});
-  // UAVs
-  sn.all.forEach(a=>quad(g,P(a.p),-a.y,a.u===o?9:7.5,COL[a.u],1,false));
-  sn.mates.forEach(m=>{const q=P(m.now);tag(g,q,`U${m.u}${m.late?" · late":""}  ${m.tf.toFixed(1)} m`,COL[m.u],{dx:10,dy:-6,align:q[0]>W-150?"left":"right"});});
-  tag(g,me,`U${o} observer`,NAVY,{dx:10,dy:22,align:me[0]>W-150?"left":"right",box:true});
+  const wedge=[me];for(let k=0;k<=20;k++){const a=a0-FOV+2*FOV*k/20;wedge.push([me[0]+Math.cos(a)*RNG*sc,me[1]+Math.sin(a)*RNG*sc]);}hit({k:"poly",pts:wedge,tip:TIP_FOV});
+  if(S.trail){const [i]=fr(e,S.t);for(let u=0;u<4;u++){const pts=[];for(let k=Math.max(0,i-24);k<=i;k++)pts.push(P(e.truth[k][u]));pts.push(P(sn.all[u].p));
+    g.save();if(u!==o&&S.focus!=null&&S.focus!==u)g.globalAlpha=.15;dashed(g,pts,hexA(COL[u],.35),2);g.restore();hit({k:"line",segs:[pts],tol:3,pri:-1,tip:()=>TIP_TRAIL(u)});}}
+  sn.mates.forEach(m=>mateLayers(g,m,P,{truth:true,gap:true}));
+  quad(g,me,-sn.myaw,9.5,COL[o],1,false);hit({k:"pt",p:me,r:11,pri:3,tip:TIP_OBS});
+  sn.mates.forEach(m=>{const q=P(m.now);g.save();dim(g,m);
+    quad(g,q,-m.yaw,7.5,COL[m.u],1,false);
+    if(m.inView)seenBox(g,q,13,COL[m.u]);
+    const r=tag(g,q,`U${m.u}${m.late?" (late)":""} · ${m.inView?"SEEN":"not seen"}`,COL[m.u],{dx:12,dy:-8,align:q[0]>W-170?"left":"right",box:m.inView});
+    g.restore();hit({k:"pt",p:q,r:12,u:m.u,pri:3,tip:()=>tipMate(m,m.inView?"seen":"true_now")});hit({k:"rect",r,u:m.u,pri:3,tip:()=>tipMate(m,m.inView?"seen":"true_now")});});
+  tag(g,me,`U${o} observer`,NAVY,{dx:12,dy:24,align:me[0]>W-150?"left":"right",fill:NAVY});
 }
 
 // ---------- (b) ego frame
 function drawEgo(sn){
-  const [g,W,Hh]=setup($("cEgo")); placed=[]; const e=S.ep, o=S.obs, xr=[-7,7], yr=[-3.2,8.6];
+  CUR="cEgo";HITS.cEgo=[];const [g,W,Hh]=setup($("cEgo")); placed=[]; const e=S.ep, o=S.obs, xr=[-7,7], yr=[-3.2,8.6];
   const sc=Math.min(W/(xr[1]-xr[0]),Hh/(yr[1]-yr[0])), ox=W/2, oy=Hh-(-yr[0])*sc-((Hh-sc*(yr[1]-yr[0]))/2);
   const ang=Math.PI/2-sn.myaw, ca=Math.cos(ang), sa=Math.sin(ang);
   const E=p=>{const dx=p[0]-sn.me[0],dy=p[1]-sn.me[1];return [dx*ca-dy*sa, dx*sa+dy*ca];};
   const P=p=>[ox+p[0]*sc, oy-p[1]*sc], PE=p=>P(E(p));
   g.fillStyle="#fff";g.fillRect(0,0,W,Hh);
-  // polar grid
-  g.strokeStyle=GRID;g.lineWidth=1;
-  for(let r=1;r<=10;r++){g.beginPath();g.arc(ox,oy,r*sc,0,2*Math.PI);g.strokeStyle=r%2?GRID:GRID2;g.stroke();}
+  for(let r=1;r<=10;r++){g.beginPath();g.arc(ox,oy,r*sc,0,2*Math.PI);g.strokeStyle=r%2?GRID:GRID2;g.lineWidth=1;g.stroke();}
   for(let k=0;k<12;k++){const a=k*Math.PI/6;g.beginPath();g.moveTo(ox,oy);g.lineTo(ox+Math.cos(a)*12*sc,oy-Math.sin(a)*12*sc);g.strokeStyle=GRID;g.stroke();}
   g.fillStyle=MUTE;g.font="10px ui-monospace,Menlo,monospace";for(const r of[2,4,6,8])g.fillText(r+" m",ox+r*sc*.707+3,oy-r*sc*.707-2);
-  // arena boundary in ego
   const [x0,x1]=DATA.xl,[y0,y1]=DATA.yl;dashed(g,[[x0,y0],[x1,y0],[x1,y1],[x0,y1],[x0,y0]].map(PE),"#9FB0C6",1.2);
-  // FOV
   g.beginPath();g.moveTo(ox,oy);g.arc(ox,oy,RNG*sc,-Math.PI/2-FOV,-Math.PI/2+FOV);g.closePath();g.fillStyle=hexA(COL[o],.11);g.fill();g.strokeStyle=hexA(COL[o],.6);g.stroke();
-  g.fillStyle=hexA(COL[o],.9);g.font="600 10.5px -apple-system,Helvetica,Arial";g.fillText("sensor 160° · 4 m",ox+RNG*sc*.42,oy-RNG*sc*.96);
-  // stations
-  e.stations.forEach((s,k)=>{const q=PE(s),d=sc*.2,dn=sn.done[k];g.save();g.translate(q[0],q[1]);g.rotate(-ang);g.fillStyle=dn?"#D3DCE7":"#fff";g.strokeStyle=dn?"#9FB0C6":"#33435A";g.lineWidth=1.2;g.fillRect(-d,-d,2*d,2*d);g.strokeRect(-d,-d,2*d,2*d);g.restore();});
-  // mates
+  const wedge=[[ox,oy]];for(let k=0;k<=20;k++){const a=-Math.PI/2-FOV+2*FOV*k/20;wedge.push([ox+Math.cos(a)*RNG*sc,oy+Math.sin(a)*RNG*sc]);}hit({k:"poly",pts:wedge,tip:TIP_FOV});
+  g.fillStyle=hexA(COL[o],.9);g.font="600 10.5px -apple-system,Helvetica,Arial";g.fillText("sensor cone",ox+RNG*sc*.55,oy-RNG*sc*.9);
+  e.stations.forEach((s,k)=>{const q=PE(s),d=sc*.2,dn=sn.done[k];g.save();g.translate(q[0],q[1]);g.rotate(-ang);g.fillStyle=dn?"#D3DCE7":"#fff";g.strokeStyle=dn?"#9FB0C6":"#33435A";g.lineWidth=1.2;g.fillRect(-d,-d,2*d,2*d);g.strokeRect(-d,-d,2*d,2*d);g.restore();hit({k:"pt",p:q,r:d+3,tip:()=>TIP_ST(e,k,dn)});});
   sn.mates.forEach(m=>{const c=COL[m.u],q=PE(m.now);
-    if(S.plan)dashed(g,m.plan.map(PE),hexA("#5B6B7F",.8),1.4,[1.5,3]);
-    if(S.ghost||m.inView)dashed(g,[m.now,...m.fut].map(PE),hexA(c,m.inView?.45:.25),6);
-    const pp=m.pred.map(PE);dashed(g,pp,c,2.4,[6,4]);arrowHead(g,pp[H-2],pp[H-1],c,9);dot(g,pp[0],5.5,"#fff",c,2.2);
-    if(m.inView){quad(g,q,-(m.yaw+ang),7.5,c,1,false);g.strokeStyle=c;g.lineWidth=1.4;g.strokeRect(q[0]-13,q[1]-13,26,26);
-      tag(g,q,`track · U${m.u}`,c,{dx:16,dy:-6,box:true});}
-    else if(S.ghost){quad(g,q,-(m.yaw+ang),7,c,.55,true);tag(g,q,`U${m.u} hidden (GT)`,hexA(c,.85),{dx:10,dy:-6,bold:false,size:11});}
-    tag(g,pp[H-1],`pred U${m.u}`,c,{dx:6,dy:20,bold:false,size:11});
+    const pp=mateLayers(g,m,PE,{truth:S.ghost||m.inView,faint:!m.inView});
+    g.save();dim(g,m);
+    if(m.inView){quad(g,q,-(m.yaw+ang),8,c,1,false);seenBox(g,q,15,c);
+      const r=tag(g,q,`SEEN · U${m.u}`,c,{dx:18,dy:-8,box:true});hit({k:"rect",r,u:m.u,pri:3,tip:()=>tipMate(m,"seen")});hit({k:"pt",p:q,r:16,u:m.u,pri:3,tip:()=>tipMate(m,"seen")});}
+    else if(S.ghost){quad(g,q,-(m.yaw+ang),7,c,.5,true);const r=tag(g,q,`U${m.u} not seen (true pos.)`,hexA(c,.9),{dx:10,dy:-6,bold:false,size:11});
+      hit({k:"rect",r,u:m.u,pri:3,tip:()=>tipMate(m,"ghost")});hit({k:"pt",p:q,r:10,u:m.u,pri:3,tip:()=>tipMate(m,"ghost")});}
+    const r2=tag(g,pp[H-1],`U${m.u} predicted`,c,{dx:8,dy:20,bold:false,size:11});hit({k:"rect",r:r2,u:m.u,pri:2,tip:()=>tipMate(m,"pred")});
+    g.restore();
   });
-  quad(g,[ox,oy],-Math.PI/2,10,COL[o],1,false);
-  tag(g,[ox,oy],`U${o} (self)`,NAVY,{dx:14,dy:24,box:true});
-  g.fillStyle=MUTE;g.font="10.5px ui-monospace,Menlo,monospace";g.textAlign="right";g.fillText("↑ forward",W-8,16);g.textAlign="left";
+  quad(g,[ox,oy],-Math.PI/2,10,COL[o],1,false);hit({k:"pt",p:[ox,oy],r:12,pri:3,tip:TIP_OBS});
+  tag(g,[ox,oy],`U${o} (self)`,NAVY,{dx:14,dy:26,fill:NAVY});
+  g.fillStyle=MUTE;g.font="10.5px ui-monospace,Menlo,monospace";g.textAlign="right";g.fillText("↑ U"+o+" forward",W-8,16);g.textAlign="left";
 }
 
 // ---------- (c) onboard panoramic view (equirectangular, 200 deg)
 function drawCam(sn){
-  const [g,W,Hh]=setup($("cCam")), e=S.ep, o=S.obs; placed=[];
-  const alt=1.5, pitch=0, SPAN=200*Math.PI/180, k=W/SPAN, cx=W/2, cy=Hh*.38;
-  const psi=sn.myaw, cp=Math.cos(pitch), sp=Math.sin(pitch);
-  const fwd=[Math.cos(psi)*cp,Math.sin(psi)*cp,sp], rt=[Math.sin(psi),-Math.cos(psi),0], up=[-Math.cos(psi)*sp,-Math.sin(psi)*sp,cp];
+  CUR="cCam";HITS.cCam=[];const [g,W,Hh]=setup($("cCam")), e=S.ep, o=S.obs; placed=[];
+  const alt=1.5, SPAN=200*Math.PI/180, k=W/SPAN, cx=W/2, cy=Hh*.38;
+  const psi=sn.myaw;
+  const fwd=[Math.cos(psi),Math.sin(psi),0], rt=[Math.sin(psi),-Math.cos(psi),0], up=[0,0,1];
   const C=[sn.me[0],sn.me[1],alt];
-  const ang=p=>{const d=[p[0]-C[0],p[1]-C[1],(p[2]||0)-C[2]];const x=d[0]*rt[0]+d[1]*rt[1]+d[2]*rt[2],y=d[0]*up[0]+d[1]*up[1]+d[2]*up[2],z=d[0]*fwd[0]+d[1]*fwd[1]+d[2]*fwd[2];
+  const ang=p=>{const d=[p[0]-C[0],p[1]-C[1],(p[2]||0)-C[2]];const x=d[0]*rt[0]+d[1]*rt[1],y=d[2],z=d[0]*fwd[0]+d[1]*fwd[1];
     return [Math.atan2(x,z),Math.atan2(y,Math.hypot(x,z)),Math.hypot(d[0],d[1],d[2])];};
   const scr=a=>[cx+a[0]*k, cy-a[1]*k], LIM=106*Math.PI/180;
-  const line3=(pts,col,w,dash)=>{g.save();g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.lineCap="round";g.lineJoin="round";g.beginPath();let pen=false;
+  const line3=(pts,col,w,dash)=>{const segs=[];let cur=[];g.save();g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash||[]);g.lineCap="round";g.lineJoin="round";g.beginPath();
     for(let q=0;q<pts.length-1;q++){const A=pts[q],B=pts[q+1],len=Math.hypot(B[0]-A[0],B[1]-A[1],(B[2]||0)-(A[2]||0)),n=Math.max(1,Math.ceil(len/.15));
-      for(let s=(q?1:0);s<=n;s++){const t=s/n,P=[A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t,(A[2]||0)+((B[2]||0)-(A[2]||0))*t],a=ang(P);
-        if(Math.abs(a[0])>LIM||a[2]<.05){pen=false;continue;}const p=scr(a);pen?g.lineTo(...p):g.moveTo(...p);pen=true;}}
-    g.stroke();g.restore();};
-  // sky / ground split along the true horizon curve
-  const hz=[];for(let s=0;s<=60;s++){const a=psi+LIM-2*LIM*s/60;hz.push(scr(ang([C[0]+1e4*Math.cos(a),C[1]+1e4*Math.sin(a),alt])));}
-  let gr=g.createLinearGradient(0,0,0,Hh*.5);gr.addColorStop(0,"#BFD0E3");gr.addColorStop(1,"#EEF3F8");g.fillStyle=gr;g.fillRect(0,0,W,Hh);
-  gr=g.createLinearGradient(0,Hh*.3,0,Hh);gr.addColorStop(0,"#E6EBF1");gr.addColorStop(1,"#C2CCD8");g.fillStyle=gr;
-  g.beginPath();hz.forEach((p,q)=>q?g.lineTo(...p):g.moveTo(...p));g.lineTo(W+5,Hh);g.lineTo(-5,Hh);g.closePath();g.fill();
-  dashed(g,hz,"rgba(11,37,69,.22)",1,[4,4]);
+      for(let s=(q?1:0);s<=n;s++){const t=s/n,Pp=[A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t,(A[2]||0)+((B[2]||0)-(A[2]||0))*t],a=ang(Pp);
+        if(Math.abs(a[0])>LIM||a[2]<.05){if(cur.length>1)segs.push(cur);cur=[];continue;}const p=scr(a);cur.length?g.lineTo(...p):g.moveTo(...p);cur.push(p);}}
+    if(cur.length>1)segs.push(cur);g.stroke();g.restore();return segs;};
+  let gr=g.createLinearGradient(0,0,0,cy);gr.addColorStop(0,"#BFD0E3");gr.addColorStop(1,"#EEF3F8");g.fillStyle=gr;g.fillRect(0,0,W,cy);
+  gr=g.createLinearGradient(0,cy,0,Hh);gr.addColorStop(0,"#E6EBF1");gr.addColorStop(1,"#C2CCD8");g.fillStyle=gr;g.fillRect(0,cy,W,Hh-cy);
+  dashed(g,[[0,cy],[W,cy]],"rgba(11,37,69,.22)",1,[4,4]);
   const [x0,x1]=DATA.xl,[y0,y1]=DATA.yl;
   for(let x=Math.ceil(x0);x<=x1;x++)line3([[x,y0,0],[x,y1,0]],x%4===0?"#AEBCCD":"#D3DBE5",1);
   for(let y=Math.ceil(y0);y<=y1;y++)line3([[x0,y,0],[x1,y,0]],y%4===0?"#AEBCCD":"#D3DBE5",1);
   line3([[x0,y0,0],[x1,y0,0],[x1,y1,0],[x0,y1,0],[x0,y0,0]],"#7F93AB",1.6);
-  // sensor cone: tint inside 4 m, shade outside +-80 deg
   const arc=[];for(let s=0;s<=40;s++){const a=psi-FOV+2*FOV*s/40;arc.push([C[0]+RNG*Math.cos(a),C[1]+RNG*Math.sin(a),0]);}
-  const ap=arc.map(p=>scr(ang(p)));g.beginPath();ap.forEach((p,q)=>q?g.lineTo(...p):g.moveTo(...p));g.lineTo(ap[ap.length-1][0],Hh);g.lineTo(ap[0][0],Hh);g.closePath();g.fillStyle=hexA(COL[o],.13);g.fill();
+  const ap=arc.map(p=>scr(ang(p)));const fovPoly=[...ap,[ap[ap.length-1][0],Hh],[ap[0][0],Hh]];
+  g.beginPath();fovPoly.forEach((p,q)=>q?g.lineTo(...p):g.moveTo(...p));g.closePath();g.fillStyle=hexA(COL[o],.13);g.fill();
   line3(arc,hexA(COL[o],.8),1.6,[6,4]);
   const uL=cx-FOV*k,uR=cx+FOV*k;g.fillStyle="rgba(11,37,69,.10)";g.fillRect(0,0,uL,Hh);g.fillRect(uR,0,W-uR,Hh);
+  hit({k:"rect",r:[0,24,uL,Hh-46],pri:-5,tip:TIP_OUT});hit({k:"rect",r:[uR,24,W-uR,Hh-46],pri:-5,tip:TIP_OUT});
+  hit({k:"rect",r:[uL,24,uR-uL,Hh-46],pri:-6,tip:TIP_FOV});
   g.strokeStyle=hexA(COL[o],.7);g.setLineDash([3,4]);g.beginPath();g.moveTo(uL,24);g.lineTo(uL,Hh-22);g.moveTo(uR,24);g.lineTo(uR,Hh-22);g.stroke();g.setLineDash([]);
-  g.fillStyle="rgba(11,37,69,.55)";g.font="600 10.5px -apple-system,Helvetica,Arial";g.textAlign="center";
-  if(uL>70){g.fillText("outside",uL/2,40);g.fillText("outside",(uR+W)/2,40);}g.fillStyle=hexA(COL[o],.95);g.fillText("sensor cone 160°",cx,40);g.textAlign="left";
-  // azimuth ticks
+  g.fillStyle=hexA(COL[o],.95);g.font="600 10.5px -apple-system,Helvetica,Arial";g.textAlign="center";g.fillText("sensor cone 160°  (sees only up to 4 m)",cx,40);g.textAlign="left";
   g.fillStyle="rgba(11,37,69,.5)";g.font="10px ui-monospace,Menlo,monospace";g.textAlign="center";
   for(let d=-90;d<=90;d+=30){const u=cx+d*Math.PI/180*k;g.fillRect(u-.5,Hh-30,1,6);g.fillText((d>0?"+":"")+d+"°",u,Hh-33);}g.textAlign="left";
-  // items, far to near
   const items=[];
   e.stations.forEach((s,q)=>{const a=ang([s[0],s[1],0]);if(Math.abs(a[0])>LIM)return;items.push({z:a[2],draw:()=>{const d=.25,dn=sn.done[q];
       line3([[s[0]-d,s[1]-d,0],[s[0]+d,s[1]-d,0],[s[0]+d,s[1]+d,0],[s[0]-d,s[1]+d,0],[s[0]-d,s[1]-d,0]],dn?"#9FB0C6":"#33435A",1.4);
       line3([[s[0],s[1],0],[s[0],s[1],.55]],dn?"#9FB0C6":"#33435A",1.8);
-      if(a[2]<10){const p=scr(ang([s[0],s[1],.62]));g.fillStyle=dn?"#9FB0C6":"#33435A";g.font=`600 ${Math.max(9,Math.min(13,40/a[2]))}px ui-monospace,Menlo,monospace`;g.textAlign="center";g.fillText(e.station_ids[q],p[0],p[1]-2);g.textAlign="left";}}});});
+      const p=scr(ang([s[0],s[1],.62]));hit({k:"pt",p,r:10,tip:()=>TIP_ST(e,q,dn)});
+      if(a[2]<10){g.fillStyle=dn?"#9FB0C6":"#33435A";g.font=`600 ${Math.max(9,Math.min(13,40/a[2]))}px ui-monospace,Menlo,monospace`;g.textAlign="center";g.fillText(e.station_ids[q],p[0],p[1]-2);g.textAlign="left";}}});});
   sn.mates.forEach(m=>{const c=COL[m.u],P3=m.now.concat([alt]),a=ang(P3);
-    items.push({z:a[2],draw:()=>{
-      if(S.plan)line3(m.plan.map(p=>[p[0],p[1],alt]),hexA("#5B6B7F",.85),1.5,[2,4]);
-      if(S.ghost||m.inView)line3([m.now,...m.fut].map(p=>[p[0],p[1],alt]),hexA(c,m.inView?.5:.28),Math.max(2.5,Math.min(10,28/Math.max(a[2],1))));
-      line3(m.pred.map(p=>[p[0],p[1],alt]),c,2.6,[7,5]);
+    items.push({z:a[2],draw:()=>{g.save();dim(g,m);
+      if(S.plan){const sg=line3(m.plan.map(p=>[p[0],p[1],alt]),hexA("#5B6B7F",.85),1.6,[2,4]);hit({k:"line",segs:sg,tol:4,u:m.u,tip:()=>tipMate(m,"plan")});}
+      if(S.ghost||m.inView){const sg=line3([m.now,...m.fut].map(p=>[p[0],p[1],alt]),hexA(c,m.inView?.5:.25),Math.max(3,Math.min(10,28/Math.max(a[2],1))));hit({k:"line",segs:sg,tol:5,u:m.u,tip:()=>tipMate(m,"true_path")});}
+      const sg=line3(m.pred.map(p=>[p[0],p[1],alt]),c,2.6,[7,5]);hit({k:"line",segs:sg,tol:5,u:m.u,pri:1,tip:()=>tipMate(m,"pred")});
       const pe=m.pred[H-1],ae=ang([pe[0],pe[1],alt]);
-      if(Math.abs(ae[0])<LIM){line3([[pe[0],pe[1],0],[pe[0],pe[1],alt]],hexA(c,.5),1,[2,2]);const q=scr(ae),r=Math.max(3.5,Math.min(11,k*.12/Math.max(ae[2],.3)));dot(g,q,r,"#fff",c,2.2);
-        tag(g,q,`pred U${m.u} +2 s`,c,{dx:r+3,dy:4,bold:false,size:11});}
+      if(Math.abs(ae[0])<LIM){line3([[pe[0],pe[1],0],[pe[0],pe[1],alt]],hexA(c,.5),1,[2,2]);const q=scr(ae),r=Math.max(4,Math.min(11,k*.12/Math.max(ae[2],.3)));dot(g,q,r,"#fff",c,2.4);
+        const rr=tag(g,q,`U${m.u} predicted (+2 s)`,c,{dx:r+3,dy:16,bold:false,size:11});hit({k:"pt",p:q,r:r+3,u:m.u,pri:2,tip:()=>tipMate(m,"pred")});hit({k:"rect",r:rr,u:m.u,pri:2,tip:()=>tipMate(m,"pred")});}
       if(Math.abs(a[0])<LIM){const q=scr(a),s=Math.max(4,Math.min(26,k*.2/Math.max(a[2],.3)));
         const hd=ang([m.now[0]+Math.cos(m.yaw)*.4,m.now[1]+Math.sin(m.yaw)*.4,alt]),h2=scr(hd),sa=Math.atan2(h2[1]-q[1],h2[0]-q[0]);
-        if(m.inView){line3([[m.now[0],m.now[1],0],P3],hexA(c,.6),1);quad(g,q,sa,s,c,1,false);const b=s*1.8+3;g.strokeStyle=c;g.lineWidth=2;g.strokeRect(q[0]-b,q[1]-b,2*b,2*b);
-          tag(g,[q[0]-b,q[1]-b],`TRACK (anon.) ${a[2].toFixed(1)} m`,c,{dx:0,dy:0,box:true,size:11});}
-        else if(S.ghost){quad(g,q,sa,s,c,.5,true);tag(g,q,`U${m.u} not sensed (GT)`,hexA(c,.9),{dx:s+4,dy:-4,bold:false,size:11});}}
-    }});});
+        if(m.inView){line3([[m.now[0],m.now[1],0],P3],hexA(c,.6),1);quad(g,q,sa,s,c,1,false);const b=s*1.8+4;seenBox(g,q,b,c);
+          const rr=tag(g,[q[0]-b,q[1]-b],`SEEN · ${a[2].toFixed(1)} m away`,c,{dx:0,dy:0,fill:c,size:11});hit({k:"rect",r:rr,u:m.u,pri:3,tip:()=>tipMate(m,"seen")});hit({k:"pt",p:q,r:b,u:m.u,pri:3,tip:()=>tipMate(m,"seen")});}
+        else if(S.ghost){quad(g,q,sa,s,c,.5,true);const rr=tag(g,q,`U${m.u} not seen (true pos.)`,hexA(c,.9),{dx:s+4,dy:-4,bold:false,size:11});
+          hit({k:"pt",p:q,r:s+3,u:m.u,pri:3,tip:()=>tipMate(m,"ghost")});hit({k:"rect",r:rr,u:m.u,pri:3,tip:()=>tipMate(m,"ghost")});}}
+      g.restore();}});});
   items.sort((p,q)=>q.z-p.z).forEach(it=>it.draw());
-  // HUD
   g.save();g.fillStyle="rgba(11,37,69,.80)";g.fillRect(0,0,W,24);g.fillStyle="#fff";g.font="600 11.5px ui-monospace,Menlo,monospace";
   const det=sn.mates.filter(m=>m.inView).length;
-  g.fillText(`U${o} ONBOARD  ψ ${(((sn.myaw*180/Math.PI)%360+360)%360).toFixed(0).padStart(3,"0")}°  alt 1.5 m`,10,16);
-  g.textAlign="right";g.fillText(`tracks ${det}/3   t ${S.t.toFixed(2)} s`,W-10,16);g.textAlign="left";
-  g.strokeStyle="rgba(11,37,69,.6)";g.lineWidth=1;g.beginPath();g.moveTo(cx-14,cy);g.lineTo(cx-5,cy);g.moveTo(cx+5,cy);g.lineTo(cx+14,cy);g.moveTo(cx,cy-14);g.lineTo(cx,cy-5);g.moveTo(cx,cy+5);g.lineTo(cx,cy+14);g.stroke();
+  g.fillText(`U${o} ONBOARD VIEW  ψ ${(((sn.myaw*180/Math.PI)%360+360)%360).toFixed(0).padStart(3,"0")}°`,10,16);
+  g.textAlign="right";g.fillText(`seeing ${det} of 3 teammates   t ${S.t.toFixed(2)} s`,W-10,16);g.textAlign="left";
   g.fillStyle="rgba(11,37,69,.80)";g.fillRect(0,Hh-22,W,22);g.fillStyle="#C9D6E6";g.font="10.5px ui-monospace,Menlo,monospace";
-  g.fillText("200° panoramic render of the replay · shaded = outside the 160° / 4 m sensor cone",10,Hh-7);g.restore();
+  g.fillText("200° panoramic render of the replay · shaded sides = outside the sensor cone · hover anything for an explanation",10,Hh-7);g.restore();
 }
 
 // ---------- chart
@@ -433,8 +486,8 @@ function legend(){
     [sw(`<line x1="2" y1="6" x2="28" y2="6" stroke="#5B6B7F" stroke-width="1.6" stroke-dasharray="1.5 3"/>`),"plan-only prior"],
     [sw(`<line x1="2" y1="6" x2="28" y2="6" stroke="${NAVY}" stroke-width="2.6"/>`),"chart: Transformer (mean)"],
     [sw(`<line x1="2" y1="6" x2="28" y2="6" stroke="#8A97A8" stroke-width="2" stroke-dasharray="5 4"/>`),"chart: plan only (mean)"],
-    [sw(`<rect x="2" y="2" width="26" height="8" fill="none" stroke="#0072B2" stroke-width="1.6"/>`),"sensed track (anonymous)"],
-    [sw(`<circle cx="15" cy="6" r="4.5" fill="#fff" stroke="#999" stroke-dasharray="2 1.5"/>`),"hidden truth (spectator only)"],
+    [sw(`<rect x="2" y="2" width="26" height="8" fill="none" stroke="#0072B2" stroke-width="1.6"/>`),"SEEN (detection box)"],
+    [sw(`<circle cx="15" cy="6" r="4.5" fill="#fff" stroke="#999" stroke-dasharray="2 1.5"/>`),"not seen: true position (audience only)"],
   ].map(([s,t])=>`<span>${s}${t}</span>`).join("")+`<span style="margin-left:auto;color:${MUTE}">* = started late</span>`;
 }
 
@@ -449,7 +502,7 @@ function frame(){
   const sn=snapshot();drawTop(sn);drawEgo(sn);drawCam(sn);drawChart();readout(sn);
   $("clock").textContent=`t = ${S.t.toFixed(1)} s`;
   const e=S.ep;$("sA").textContent=`seed ${e.seed} · ${e.outcome}`;
-  $("sB").textContent=`what U${S.obs} knows + prediction`;$("sC").textContent=`U${S.obs} · rendered`;
+  $("sB").textContent=`U${S.obs} at centre`;$("sC").textContent=`U${S.obs} · rendered`;
 }
 
 // ---------- results figures (static SVG)
@@ -488,6 +541,29 @@ function figTask(){
   $("figTask").setAttribute("viewBox",`0 0 ${W} ${top+rows.length*rh+22}`);$("figTask").innerHTML=s;
 }
 
+
+// ---------- hover tooltips
+function showTip(x,y,t,b){const el=$("tip");el.innerHTML=`<div class="tt">${t}</div>${b}`;el.style.display="block";
+  const w=el.offsetWidth,h=el.offsetHeight;let L=x+16,T=y+16;if(L+w>innerWidth-8)L=x-w-16;if(T+h>innerHeight-8)T=y-h-16;el.style.left=L+"px";el.style.top=T+"px";}
+function hideTip(){$("tip").style.display="none";}
+function evalHover(){const m=S.mouse;if(!m)return;
+  if(m.id==="cChart"){chartTip(m);return;}
+  const cv=$(m.id),r=cv.getBoundingClientRect(),h=findHit(m.id,[m.x-r.left,m.y-r.top]);
+  const nf=h&&h.u!=null?h.u:null;if(nf!==S.focus){S.focus=nf;frame();}
+  const h2=findHit(m.id,[m.x-r.left,m.y-r.top]);
+  if(h2){const tp=h2.tip();showTip(m.x,m.y,tp.t,tp.b);}else hideTip();}
+function chartTip(m){const cv=$("cChart"),r=cv.getBoundingClientRect(),c=S.chartX;if(!c)return;
+  const t=(m.x-r.left-c.ml)/(c.W-c.ml-c.mr)*c.tmax;if(t<0||t>c.tmax){hideTip();return;}
+  const [i]=fr(S.ep,t),row=S.series[i];if(!row){hideTip();return;}
+  const lines=S.ep.others[S.obs].map((u,k)=>row[k]?`<span class="tdot" style="background:${COL[u]}"></span>U${u}: Transformer <b>${row[k].tf.toFixed(2)} m</b> · plan ${row[k].pl.toFixed(2)} m ${row[k].v?"<b class=ok>· SEEN</b>":""}`:"").join("<br>");
+  showTip(m.x,m.y,`t = ${t.toFixed(1)} s  (click to jump here)`,`2 s prediction error of U${S.obs}'s guesses at this time:<br>${lines}<br><span style="color:#9FB3C8">Thick navy line = Transformer average, grey dashed = plan-only average. Coloured bars at the bottom = when each teammate was SEEN by U${S.obs}.</span>`);}
+function bindHover(){
+  ["cTop","cEgo","cCam","cChart"].forEach(id=>{const cv=$(id);
+    cv.addEventListener("mousemove",ev=>{S.mouse={id,x:ev.clientX,y:ev.clientY};evalHover();});
+    cv.addEventListener("mouseleave",()=>{S.mouse=null;hideTip();if(S.focus!=null){S.focus=null;frame();}});});
+  document.querySelectorAll("[data-tip]").forEach(el=>{el.addEventListener("mousemove",ev=>{const [t,b]=el.dataset.tip.split("|");showTip(ev.clientX,ev.clientY,t,b);});el.addEventListener("mouseleave",hideTip);});
+}
+
 // ---------- UI
 function loadCase(ci,keepT){
   const c=CASES[ci];S.ci=ci;S.ep=EP[c.seed];S.obs=c.obs;S.t=keepT??c.start;S.series=series();
@@ -503,7 +579,7 @@ function buildCases(){
 }
 function setPlay(p){S.playing=p;$("play").textContent=p?"❚❚ Pause":"▶ Play";}
 let last=null;
-function tick(ts){if(S.playing){const dt=last==null?0:(ts-last)/1000;S.t+=dt*S.speed;const tm=S.ep.t[S.ep.t.length-1];if(S.t>=tm){S.t=tm;setPlay(false);}frame();}last=ts;requestAnimationFrame(tick);}
+function tick(ts){if(S.playing){const dt=last==null?0:(ts-last)/1000;S.t+=dt*S.speed;const tm=S.ep.t[S.ep.t.length-1];if(S.t>=tm){S.t=tm;setPlay(false);}frame();if(S.mouse)evalHover();}last=ts;requestAnimationFrame(tick);}
 function init(){
   buildCases();legend();figPred();figTask();
   $("play").onclick=()=>{if(!S.playing&&S.t>=S.ep.t[S.ep.t.length-1]-.01)S.t=0;setPlay(!S.playing);};
@@ -518,7 +594,7 @@ function init(){
     else if(ev.key>="1"&&ev.key<="6"){loadCase(+ev.key-1);}
     else if(ev.key==="k"||ev.key==="K"){$("key").click();}});
   window.addEventListener("resize",frame);
-  loadCase(0);requestAnimationFrame(tick);
+  bindHover();loadCase(0);requestAnimationFrame(tick);
 }
 init();
 </script>
